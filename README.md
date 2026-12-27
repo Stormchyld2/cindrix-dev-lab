@@ -7,6 +7,7 @@ Initial supported ruleset: Cindrix TTRPG Foundation. Long-term compatibility: sy
 ## Development documents
 - [Complete 135-feature catalogue](docs/FEATURE-CATALOGUE.md)
 - [Architecture and technology requirements](docs/ARCHITECTURE.md)
+- [Detailed build structure](docs/BUILD-STRUCTURE.md)
 - [Donor assessment](docs/DONOR-ASSESSMENT.md)
 - [Development register and log](docs/DEVELOPMENT-REGISTER.md)
 - [Parking lot](docs/PARKING-LOT.md)
