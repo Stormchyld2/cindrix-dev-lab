@@ -11,4 +11,6 @@ Initial supported ruleset: Cindrix TTRPG Foundation. Long-term compatibility: sy
 - [Development register and log](docs/DEVELOPMENT-REGISTER.md)
 - [Parking lot](docs/PARKING-LOT.md)
 
+- [Brainstorming and design rationale](docs/BRAINSTORMING.md)
+
 Status: planning; DL-00 outstanding. No application implementation or donor imports.
