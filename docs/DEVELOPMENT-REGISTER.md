@@ -41,3 +41,5 @@ DL-13 Optional LAN and Android access
 2026-12-26: Product identity, overall architecture, established stack and full feature catalogue discussed and direction approved. Owner requested complete repository documentation, no summaries. No implementation or donor assessment completed.
 
 2026-12-26: Owner requested preservation of brainstorming. Added BRAINSTORMING.md with research leads, architecture evolution, rejected approaches and illustrative interface/test concepts; historical exploration is not implementation approval. Structured record, not verbatim transcript.
+
+2026-12-26: Owner requested outstanding build structure documentation. BUILD-STRUCTURE.md committed with repository tree, frontend/backend boundaries, IPC, adapters, local data, manifests, testing, CI/CD, portable packaging and extension design. Provisional pending DL-00 donor assessment and detailed acceptance. No scaffolding or implementation authorized by this documentation task.
