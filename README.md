@@ -14,4 +14,6 @@ Initial supported ruleset: Cindrix TTRPG Foundation. Long-term compatibility: sy
 
 - [Brainstorming and design rationale](docs/BRAINSTORMING.md)
 
-Status: planning; DL-00 outstanding. No application implementation or donor imports.
+- [Headless engine: how to run it](docs/HEADLESS-ENGINE.md)
+
+Status: planning, with a first headless Rust engine in `src-tauri`. DL-00 outstanding. No desktop interface or donor imports.

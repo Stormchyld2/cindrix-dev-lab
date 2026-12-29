@@ -1,0 +1,73 @@
+# Headless engine
+
+Status: first working slice, 2026-12-29. It covers parts of DL-01, DL-02 and DL-04, not any complete package. There is no desktop interface yet. DL-00, native Windows runs and owner acceptance are outstanding.
+
+## Try it
+Needs the Rust toolchain. From `src-tauri`:
+
+```
+cargo test
+cargo run -- check ../fixtures/synthetic-vault
+cargo run -- play ../fixtures/synthetic-vault last-light --gm scripted --script ../fixtures/scenarios/last_light.json --seed 5
+```
+
+The scripted GM uses hand-written decisions, so this needs no AI. The dice, rules and state are real. Each run writes `lab_report.md` and `events.jsonl` to `runs/`.
+
+To use a local model, start a llama.cpp server, Ollama or LM Studio, then:
+
+```
+cargo run -- play ../fixtures/synthetic-vault last-light --interactive --url http://127.0.0.1:8080/v1 --model lorekeeper
+```
+
+Usual addresses are port 8080 for llama.cpp, 11434 for Ollama and 1234 for LM Studio. Other computers are refused unless you add `--allow-remote`, because vault text is sent to the server. There is no cloud provider.
+
+`roll` and `resolve` run a single formula or mechanic. Add `--help` to any command for its options.
+
+## Crates
+| Crate | Role |
+|---|---|
+| `devlab-contracts` | Shared types: notes, results, findings, events |
+| `devlab-knowledge` | Read-only vault index, links, search |
+| `devlab-mechanics` | Dice, formulas, rule definitions, resolution. No game rules and no AI |
+| `devlab-intelligence` | AI providers. No access to files, dice or state |
+| `devlab-testing` | Integrity check, playtest session, report |
+| `devlab-storage` | Run folders; refuses to write inside a vault |
+| `devlab-cli` | The `devlab` command |
+
+## Executable rules
+The engine runs only rules that carry a definition in their frontmatter, and never derives one from prose. `fixtures/synthetic-vault` has an example of each `type`:
+
+| `type` | Settings | Purpose |
+|---|---|---|
+| `resolution` | `roll`, `clamp`, `outcomes` | A dice system; the first matching outcome wins |
+| `mechanic` | `resolution`, `needs_target`, `params`, `expects`, `requires`, `cost`, `target`, `effects` | An action |
+| `condition` | `applies_to`, `when`, `modifier` | Applied by the engine, once each |
+| `entity` | `stats` | Starting sheet |
+| `scenario` | `player`, `opponents`, `opponent_mechanic`, `opponent_params`, `opponent_when`, `end_when`, `max_turns`, `script` | A playtest |
+
+- An `effects` entry names an `outcome` from the dice system, or `any success`, `any failure` or `always`.
+- `expects` lists rules this one relies on. If one is missing, the action stops before any roll.
+- Unknown settings are errors, so a typo cannot switch off part of a rule.
+- `status: proposed`, `draft`, `archived` or `superseded` keeps a rule out of play.
+
+This format is a proposal. The alternative in BUILD-STRUCTURE.md, separate adapter files that map rule IDs to operations, would leave Foundation documents untouched. The choice needs an owner decision before Foundation rules are mapped.
+
+## Findings
+| Origin | Meaning |
+|---|---|
+| Rules, found by engine | A needed rule is missing, contradictory, or silent about an outcome |
+| Rules, reported by GM | The AI found no written rule; a person should confirm it |
+| AI error | The AI gave an unusable ruling; says nothing about the rules |
+| Rule mapping or scenario setup | The executable definition or scenario is faulty |
+
+## Evidence so far
+- The outcome ladder matches the percentages printed in Foundation `Rules and Mechanics/Resolution.md` (28c08fc) for a target of 60.
+- 20 full sessions and 400 random single actions match the retired Python prototype when its recorded dice are replayed.
+- The local provider was tested against a stand-in server, not a real model.
+- The code compiles for Windows but has not been run there.
+
+## Limits
+- Nothing checks whether narration contradicts the result. The recorded result always stands.
+- The coverage record lists rules the engine knows about. It does not prove that the vault defines every rule it should.
+- Prompt size is not budgeted, so a large ruleset may not fit a 4,096-token context.
+- Opponents repeat one mechanic. There is no initiative, AI player, Monte Carlo mode or saved session.
