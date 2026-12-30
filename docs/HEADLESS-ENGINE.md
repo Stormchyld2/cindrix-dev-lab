@@ -61,12 +61,16 @@ This format is a proposal. The alternative in BUILD-STRUCTURE.md, separate adapt
 | Rule mapping or scenario setup | The executable definition or scenario is faulty |
 
 ## Evidence so far
-- The outcome ladder matches the percentages printed in Foundation `Rules and Mechanics/Resolution.md` (28c08fc) for a target of 60.
+- The sample vault's D100 target, difficulty ladder and outcome bands match Foundation `Rules and Mechanics/Resolution.md` (28c08fc) at every target from 1 to 99. That is three rules copied by hand into a test vault, not Foundation compatibility.
 - 20 full sessions and 400 random single actions match the retired Python prototype when its recorded dice are replayed.
 - The local provider was tested against a stand-in server, not a real model.
 - The code compiles for Windows but has not been run there.
 
 ## Limits
+The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-11.
+
+- The GM can rule that no rule is needed, and nothing checks that. The report then shows no gap.
+- Archived notes count as active unless their frontmatter has a `status`. No Foundation note has one.
 - Nothing checks whether narration contradicts the result. The recorded result always stands.
 - The coverage record lists rules the engine knows about. It does not prove that the vault defines every rule it should.
 - Prompt size is not budgeted, so a large ruleset may not fit a 4,096-token context.
