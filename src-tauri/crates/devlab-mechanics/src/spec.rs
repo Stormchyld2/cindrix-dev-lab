@@ -246,6 +246,14 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
 pub fn compile_all(book: &RuleBook) -> Vec<Option<Result<Option<Rule>, String>>> {
     book.notes
         .iter()
-        .map(|n| if n.active() { compile(n) } else { None })
+        .map(|n| match compile(n) {
+            _ if !n.active() => None,
+            // The definition may rest on the very text that is not in force.
+            Some(Ok(Some(_))) if !n.withheld.is_empty() => Some(Err(
+                "part of the note's text is not in force, so its definition cannot be relied on"
+                    .into(),
+            )),
+            rule => rule,
+        })
         .collect()
 }

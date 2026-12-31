@@ -49,6 +49,8 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
+    /// List every note and section as CSV, with its authority and why it is or is not used (no AI)
+    Authority { vault: PathBuf },
     /// List every broken link as CSV (no AI)
     Links { vault: PathBuf },
     /// Show which mechanics an action calls for (no AI)
@@ -203,6 +205,10 @@ fn check(vault: &Vault, limit: usize, strict: bool) -> Result<bool, String> {
             );
         }
     }
+    println!("\nmechanical coverage: not proven");
+    integrity::coverage_limits(&vault.book)
+        .iter()
+        .for_each(|l| println!("  {l}"));
     println!("\n{} issue(s)", issues.len());
     Ok(issues.is_empty() || !strict)
 }
@@ -313,11 +319,43 @@ fn run(cli: Cli) -> Result<bool, String> {
             };
             for n in &hits {
                 println!("[{}] {}  ({})", n.authority, n.path, n.basis);
-                if history && !n.withheld.is_empty() {
+                if !n.withheld.is_empty() {
                     println!("    has sections that are not in force; they are not used as rules");
                 }
             }
             println!("{} note(s)", hits.len());
+            Ok(true)
+        }
+        Command::Authority { vault } => {
+            let vault = open(&vault, authority)?;
+            println!("path,line,section,authority,used,basis");
+            for n in &vault.book.notes {
+                let mut rows = vec![(1, "(whole note)", n.authority, n.active(), n.basis.as_str())];
+                // A section is used only if its note is too.
+                rows.extend(n.passages.iter().map(|p| {
+                    (
+                        p.line,
+                        p.heading.as_str(),
+                        p.authority,
+                        p.included && n.active(),
+                        p.basis.as_str(),
+                    )
+                }));
+                for (line, section, class, used, basis) in rows {
+                    let row = [
+                        n.path.clone(),
+                        line.to_string(),
+                        section.into(),
+                        class.to_string(),
+                        if used { "yes" } else { "no" }.into(),
+                        basis.into(),
+                    ];
+                    println!(
+                        "{}",
+                        row.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",")
+                    );
+                }
+            }
             Ok(true)
         }
         Command::Links { vault } => {

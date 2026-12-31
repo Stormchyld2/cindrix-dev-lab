@@ -1,4 +1,5 @@
 ---
+status: active
 id: d100-resolution
 type: resolution
 aliases: [D100, core roll]

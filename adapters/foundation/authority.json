@@ -1,6 +1,6 @@
 {
   "name": "Cindrix Foundation conventions",
-  "about": "Maps folders to the authority the repository itself declares. A rule counts only if its quote is still in the file named by declared_in. The most specific path wins. Classes: active, reference, proposed, archived, superseded.",
+  "about": "Maps folders to the authority the repository itself declares. A rule counts only if its quote is still in the file named by declared_in. The most specific path wins. A note that no path and no index entry covers is not used. Classes: active, reference, proposed, archived, superseded.",
   "paths": [
     {"path": "Archive", "class": "archived", "declared_in": "Archive/README.md", "quote": "Archived material has no active authority."},
     {"path": "Archive/Superseded Material", "class": "superseded", "declared_in": "Archive/Superseded Material/README.md", "quote": "Hold approved, proposed or provisional provisions that a later explicit owner decision superseded"},
@@ -17,5 +17,8 @@
     {"path": "Research/External References/Cindrix Foundation - Approved Research Decisions.md", "class": "reference", "declared_in": "Research/External References/Cindrix Foundation - Approved Research Decisions.md", "quote": "Do not implement an item merely because it appears here."},
     {"path": "Research/External References/Cindrix Foundation - Expansion Register FEX-01 to FEX-41.md", "class": "reference", "declared_in": "Research/External References/Cindrix Foundation - Expansion Register FEX-01 to FEX-41.md", "quote": "Status: owner-supplied register, preserved verbatim"}
   ],
-  "section_index": "Development/CANON-RULE-LEVEL-INDEX.md"
+  "section_index": {
+    "path": "Development/CANON-RULE-LEVEL-INDEX.md",
+    "quote": "It records classifications that existing owner decisions already establish; it approves nothing"
+  }
 }

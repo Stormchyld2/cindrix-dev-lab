@@ -1,4 +1,5 @@
 ---
+status: active
 id: routine-actions
 type: exemption
 exemption:

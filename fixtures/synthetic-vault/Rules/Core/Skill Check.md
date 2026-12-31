@@ -1,4 +1,5 @@
 ---
+status: active
 id: skill-check
 type: mechanic
 tags: [check]

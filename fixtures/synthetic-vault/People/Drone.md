@@ -1,4 +1,5 @@
 ---
+status: active
 id: drone
 title: Security Drone
 type: entity

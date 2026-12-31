@@ -46,7 +46,16 @@ fn act(e: &mut Engine, mechanic: &str, target: &str, params: &[(&str, &str)]) ->
 fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
     let dir = tempfile::tempdir().unwrap();
     for (name, front) in files {
-        fs::write(dir.path().join(name), format!("---\n{front}\n---\n")).unwrap();
+        let status = if front.contains("status:") {
+            ""
+        } else {
+            "status: active\n"
+        };
+        fs::write(
+            dir.path().join(name),
+            format!("---\n{status}{front}\n---\n"),
+        )
+        .unwrap();
     }
     let v = Vault::open(dir.path()).unwrap();
     (dir, v)
@@ -330,8 +339,11 @@ fn reported_gap_is_flagged_and_changes_nothing() {
         ..Default::default()
     };
     let (lines, events, state) = play(&mut gm, "I wrestle the drone");
-    assert_eq!(lines, ["[RULE GAP] nothing covers it"]);
-    assert_eq!(origins(&events), [Origin::RulesByGm]);
+    assert!(
+        lines[0].starts_with("[UNRESOLVED]") && lines[0].ends_with("nothing covers it"),
+        "{lines:?}"
+    );
+    assert_eq!(origins(&events), [Origin::Unresolved]);
     assert_eq!(&state, start_state(&events));
 }
 

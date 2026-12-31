@@ -2,11 +2,48 @@
 
 use std::collections::HashSet;
 
-use devlab_contracts::{Issue, Note, key};
+use devlab_contracts::{Authority, Issue, Note, RuleBook, key};
 use devlab_mechanics::Engine;
 use devlab_mechanics::engine::read_path;
 use devlab_mechanics::formula::Formula;
 use devlab_mechanics::spec::{Mechanic, Rule};
+
+/// Why no run on this vault can show that every applicable rule was used. The first two always hold:
+/// matching words is not understanding, and no code here can prove that a list of rules is whole.
+pub fn coverage_limits(book: &RuleBook) -> Vec<String> {
+    let mut out = vec!["Rules are found by matching listed words. An action that matches none is reported as unknown.".to_string()];
+    let lists: Vec<_> = book
+        .active_of("inventory")
+        .map(|(_, n)| n.title.as_str())
+        .collect();
+    out.push(if lists.is_empty() {
+        "No inventory says which rules should exist, so a missing one may go unnoticed.".into()
+    } else {
+        format!(
+            "The inventory ({}) is written by hand, and nothing shows that it lists every rule.",
+            lists.join(", ")
+        )
+    });
+    let unresolved = book
+        .notes
+        .iter()
+        .filter(|n| n.authority == Authority::Unresolved)
+        .count();
+    let partial = book
+        .notes
+        .iter()
+        .filter(|n| n.active() && !n.withheld.is_empty())
+        .count();
+    if unresolved > 0 {
+        out.push(format!(
+            "{unresolved} note(s) were left out because nothing shows they are in force."
+        ));
+    }
+    if partial > 0 {
+        out.push(format!("{partial} active note(s) have sections that were left out because nothing shows that all of their text is in force."));
+    }
+    out
+}
 
 pub fn check(engine: &Engine) -> Vec<Issue> {
     let mut found = vec![];

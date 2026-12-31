@@ -1,4 +1,5 @@
 ---
+status: active
 id: suppressing-fire
 type: mechanic
 tags: [check, attack]

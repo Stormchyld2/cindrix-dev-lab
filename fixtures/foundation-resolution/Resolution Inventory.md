@@ -1,4 +1,5 @@
 ---
+status: active
 id: resolution-inventory
 type: inventory
 inventory:

@@ -1,4 +1,5 @@
 ---
+status: active
 id: vega
 type: entity
 aliases: [the player]

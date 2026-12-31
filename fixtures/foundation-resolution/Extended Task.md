@@ -1,4 +1,5 @@
 ---
+status: active
 id: extended-task
 type: mechanic
 mechanic:

@@ -1,4 +1,5 @@
 ---
+status: active
 id: assured-routine-work
 type: mechanic
 mechanic:

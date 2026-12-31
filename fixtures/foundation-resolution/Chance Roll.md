@@ -1,4 +1,5 @@
 ---
+status: active
 id: chance-roll
 type: mechanic
 mechanic:

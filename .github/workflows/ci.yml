@@ -1,0 +1,57 @@
+# Checks the headless Rust engine. Test success is not evidence of Foundation compatibility.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_VERSION: 1.100.1
+
+defaults:
+  run:
+    working-directory: src-tauri
+
+jobs:
+  lint:
+    name: Format and Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+      - run: cargo +$RUST_VERSION fmt --all --check
+      - run: cargo +$RUST_VERSION clippy --locked --workspace --all-targets -- -D warnings
+
+  # Builds and runs on each system itself. The Windows job is a native run, not a cross-target check.
+  test:
+    name: Build and test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, rust: 1.100.1 }
+          - { name: Windows native, os: windows-latest, rust: 1.100.1 }
+          - { name: "Linux, minimum Rust 1.88", os: ubuntu-latest, rust: 1.88.0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: rustc -vV
+      - run: cargo build --locked --workspace --all-targets
+      - run: cargo test --locked --workspace --no-fail-fast
+      - name: Play the scripted demo
+        run: cargo run --locked -- play ../fixtures/synthetic-vault last-light --gm scripted --script ../fixtures/scenarios/last_light.json --seed 5 --out ../runs

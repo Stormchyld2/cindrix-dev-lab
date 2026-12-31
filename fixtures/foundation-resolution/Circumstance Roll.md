@@ -1,4 +1,5 @@
 ---
+status: active
 id: circumstance-roll
 type: mechanic
 mechanic:

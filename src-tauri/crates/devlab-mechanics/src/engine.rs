@@ -155,7 +155,7 @@ impl Engine {
             )),
             Some(Ok(Some(rule))) => Ok((note, rule)),
             Some(Ok(None)) => Err((
-                Status::Missing,
+                Status::Unmapped,
                 format!("'{name}' has text but no executable definition"),
             )),
             Some(Err(e)) => Err((

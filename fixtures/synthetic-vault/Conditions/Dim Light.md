@@ -1,4 +1,5 @@
 ---
+status: active
 id: dim-light
 type: condition
 condition: {applies_to: [attack], when: target.in_shadow, modifier: -20}

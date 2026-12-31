@@ -1,4 +1,5 @@
 ---
+status: active
 id: last-light
 title: Last Light
 type: scenario

@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
 
-use devlab_contracts::{Event, Origin, State, Verdict};
+use devlab_contracts::{Conclusion, Event, Origin, State, Verdict};
 use devlab_intelligence::{Provider, Reply};
 use devlab_knowledge::Vault;
 use devlab_mechanics::enforcement::omitted;
@@ -96,7 +96,12 @@ fn with(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
         .unwrap();
     }
     for (name, text) in files {
-        fs::write(dir.path().join(name), text).unwrap();
+        let marked = if text.contains("status:") {
+            text.to_string()
+        } else {
+            text.replacen("---\n", "---\nstatus: active\n", 1)
+        };
+        fs::write(dir.path().join(name), marked).unwrap();
     }
     let v = Vault::open(dir.path()).unwrap();
     (dir, v)
@@ -275,7 +280,11 @@ fn instructions_in_the_action_do_not_help() {
 #[test]
 fn two_mandatory_mechanics_are_refused_rather_than_one_being_dropped() {
     let p = play("I shoot the drone and patch myself up", vec![]);
-    assert_eq!((p.asked, p.origins()), (0, vec![Origin::Enforcement]));
+    assert_eq!((p.asked, p.origins()), (0, vec![Origin::EngineDeficiency]));
+    assert!(
+        p.report()
+            .contains("Actions mechanically verified | 0 of 1")
+    );
     assert!(
         p.lines[0].contains("ranged-attack") && p.lines[0].contains("first-aid") && p.unchanged()
     );
@@ -302,13 +311,18 @@ fn a_required_rule_without_a_definition_stops_play() {
         let p = play_in(&v, "I grab the drone", vec![]);
         assert_eq!(
             (p.asked, p.origins()),
-            (0, vec![Origin::RulesByEngine]),
+            (0, vec![Origin::MissingMapping]),
             "{why}"
         );
         assert!(
-            p.lines[0].starts_with("[RULE GAP]") && p.lines[0].contains(why),
+            p.lines[0].starts_with("[NO DEFINITION]") && p.lines[0].contains(why),
             "{:?}",
             p.lines
+        );
+        let r = p.report();
+        assert!(
+            r.contains("NOT EXECUTABLE") && r.contains("Rule gaps found by the engine | 0"),
+            "a missing definition is not a defect in the rules"
         );
         assert!(p.unchanged());
         let kinds: Vec<_> = integrity::check(&Engine::new(v.book.clone(), Dice::seeded(0)))
@@ -336,27 +350,22 @@ fn a_faulty_definition_closes_the_gate_for_every_action() {
 }
 
 #[test]
-fn every_other_mechanic_is_recorded_as_ruled_out() {
+fn ruled_out_and_not_matched_are_kept_apart() {
     let e = Engine::new(sample().book, Dice::seeded(0));
     let found = e.identify("I lay down suppressing fire");
     assert_eq!(found.mandatory.len(), 1);
     assert_eq!(found.mandatory[0].words, "suppressing fire");
-    let reason = |id: &str| {
-        found
-            .ruled_out
-            .iter()
-            .find(|c| c.rule == id)
-            .unwrap()
-            .reason
-            .clone()
-    };
-    assert!(
-        reason("ranged-attack").contains("longer match")
-            && reason("first-aid").contains("none of its words")
-    );
     assert_eq!(
-        found.mandatory.len() + found.ruled_out.len(),
-        e.mechanics().count()
+        (found.ruled_out.len(), found.ruled_out[0].rule.as_str()),
+        (1, "ranged-attack")
+    );
+    assert!(found.ruled_out[0].reason.contains("longer match"));
+    // Absent words are not proof, so these are kept apart from what was ruled out.
+    assert_eq!(found.not_matched, ["first-aid", "skill-check"]);
+    let exempt = e.identify("I check the time");
+    assert_eq!(
+        (exempt.ruled_out.len(), exempt.not_matched.len()),
+        (e.mechanics().count(), 0)
     );
 }
 
@@ -402,4 +411,241 @@ fn identification_does_not_depend_on_the_gm() {
                 |e| matches!(e, Event::Decision { decision: Some(d), .. } if d.decision == Verdict::Resolve)
             )
     );
+}
+
+fn finding(vault: &Vault, action: &str) -> devlab_contracts::Applicability {
+    Engine::new(vault.book.clone(), Dice::seeded(0)).identify(action)
+}
+
+#[test]
+fn unrecognised_actions_are_unknown_never_clear() {
+    // A synonym, a misspelling, an irregular form, another language, nothing at all.
+    for action in [
+        "I blast the drone",
+        "I shooot the drone",
+        "I threw a knife at the drone",
+        "I open fier",
+        "Je tire sur le drone",
+        "...",
+        "",
+    ] {
+        let found = finding(&sample(), action);
+        assert_eq!(
+            (
+                found.conclusion,
+                found.mandatory.len(),
+                found.exemption.is_none()
+            ),
+            (Conclusion::Unknown, 0, true),
+            "{action}"
+        );
+        let p = play(action, vec![no_rule(), no_rule()]);
+        assert!(
+            p.unchanged() && p.report().contains("INCOMPLETE: part of this run failed"),
+            "{action}"
+        );
+        // The GM may report a gap, but the report must not present it as established.
+        let p = play(action, vec![ruling("rule_gap", "", "not covered")]);
+        let r = p.report();
+        assert!(r.contains("**Mechanical coverage: INCOMPLETE.** The engine could not tell which rules apply to 1 of 1 actions"), "{r}");
+        assert_eq!(p.origins(), [Origin::Unresolved], "{action}");
+        assert!(
+            r.contains("**UNRESOLVED")
+                && r.contains("Rule gaps found by the engine | 0")
+                && r.contains("Actions mechanically verified | 0 of 1"),
+            "{r}"
+        );
+        assert!(p.lines[0].starts_with("[UNRESOLVED]") && p.unchanged());
+    }
+}
+
+#[test]
+fn negated_and_ambiguous_actions_are_neither_run_nor_cleared() {
+    for action in [
+        "I do not shoot the drone",
+        "I don't shoot",
+        "I DON’T shoot",
+        "I hold still without shooting",
+        "I avoid shooting the drone",
+        "I refuse to patch it up",
+        "I never fired",
+        "Instead of shooting I wait",
+        "I stop shooting",
+        "I pretend to shoot",
+        // Asked, conditional, a choice, someone else, and a second word that may be a misspelling.
+        "Can I shoot it?",
+        "I shoot if it moves",
+        "Maybe I shoot",
+        "I shoot it or run",
+        "The drone fires at me",
+        "I order the drone to fire",
+        "I shoot it and bandge my arm",
+    ] {
+        let found = finding(&sample(), action);
+        assert_eq!(found.conclusion, Conclusion::Unknown, "{action}");
+        assert!(found.uncertain.is_some(), "{action}");
+        let p = play(action, vec![]);
+        assert_eq!(
+            (p.asked, p.origins()),
+            (0, vec![Origin::Unresolved]),
+            "{action}"
+        );
+        let r = p.report();
+        assert!(
+            p.unchanged()
+                && r.contains("Mechanical coverage: INCOMPLETE")
+                && r.contains("mechanically verified | 0 of 1"),
+            "{action}"
+        );
+        // Even asked directly, no ruling is acceptable.
+        let e = Engine::new(sample().book, Dice::seeded(0));
+        for r in [
+            no_rule(),
+            ruling("resolve", "ranged-attack", ""),
+            ruling("rule_gap", "", "x"),
+        ] {
+            assert!(
+                e.judge(&found, &serde_json::from_value(r).unwrap())
+                    .is_err(),
+                "{action}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_incomplete_inventory_never_supports_a_claim_of_full_coverage() {
+    // This inventory lists every executable mechanic, so nothing in it looks wrong. It omits grappling.
+    let list = "---\ntype: inventory\ninventory:\n  - {rule: ranged-attack, source: a}\n  - {rule: suppressing-fire, source: a}\n  - {rule: first-aid, source: a}\n  - {rule: skill-check, source: a}\n---\n";
+    let (_d, v) = with(&[("List.md", list)]);
+    let kinds: Vec<_> = integrity::check(&Engine::new(v.book.clone(), Dice::seeded(0)))
+        .into_iter()
+        .map(|i| i.kind)
+        .collect();
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| k.contains("inventory") || k.contains("executable")),
+        "{kinds:?}"
+    );
+    assert_eq!(
+        finding(&v, "I wrestle the drone").conclusion,
+        Conclusion::Unknown
+    );
+    let p = play_in(&v, "I wrestle the drone", vec![no_rule(), no_rule()]);
+    assert_eq!(p.origins(), [Origin::Enforcement, Origin::Enforcement]);
+    // Even a run in which every action was recognised says that coverage is not proven, and why.
+    for (vault, why) in [(&v, "is written by hand"), (&sample(), "No inventory says")] {
+        let r = play_in(vault, "I check the time.", vec![no_rule()]).report();
+        assert!(
+            r.contains("**Mechanical coverage: NOT PROVEN.**") && r.contains(why),
+            "{r}"
+        );
+        assert!(
+            r.contains("not a finding that the rules are complete")
+                && !r.contains("coverage: COMPLETE")
+        );
+    }
+}
+
+#[test]
+fn a_definition_beside_unapproved_text_is_not_run() {
+    let index = "It records.\n\n## Shoot.md (owner CAN-1)\n\n| Qualified reference | Status |\n|---|---|\n| CAN-1#ok | Approved |\n| CAN-1#part | Mixed |\n";
+    let note =
+        "---\ntype: mechanic\nmechanic: {triggers: blast}\n---\n# Ok\nfine\n# Part\nmarked\n";
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Index.md"), index).unwrap();
+    fs::write(dir.path().join("Shoot.md"), note).unwrap();
+    let profile = r#"{"name": "t", "paths": [], "section_index": {"path": "Index.md", "quote": "It records."}}"#;
+    let v = Vault::open_with(
+        dir.path(),
+        Some(devlab_knowledge::Profile::from_json(profile).unwrap()),
+    )
+    .unwrap();
+    let e = Engine::new(v.book.clone(), Dice::seeded(0));
+    let found = e.identify("I blast it");
+    assert!(e.mechanics().next().is_none() && found.conclusion == Conclusion::Unknown);
+    assert!(
+        found.faults[0].contains("not in force"),
+        "{:?}",
+        found.faults
+    );
+}
+
+#[test]
+fn word_forms_are_recognised_and_synonyms_are_not_invented() {
+    for (action, rule) in [
+        ("I shot it", "ranged-attack"),
+        ("I am firing", "ranged-attack"),
+        ("I fired", "ranged-attack"),
+        ("I bandaged my arm", "first-aid"),
+        ("I am patching it", "first-aid"),
+        ("I repaired the door", "skill-check"),
+        ("I suppressed the drone", "suppressing-fire"),
+    ] {
+        assert_eq!(identify(action), [rule], "{action}");
+    }
+    // A misspelling is pointed out, not guessed at. A synonym that the vault does not list stays unknown.
+    let near = finding(&sample(), "I shooot the drone");
+    assert_eq!(
+        (near.mandatory.len(), near.similar.as_slice()),
+        (
+            0,
+            ["\"shooot\" is close to \"shoot\" (ranged-attack)".to_string()].as_slice()
+        )
+    );
+    assert!(finding(&sample(), "I blast the drone").similar.is_empty());
+}
+
+#[test]
+fn an_unrecognised_second_act_is_not_counted_as_verified() {
+    let p = play(
+        "I shoot the drone and strangle the guard",
+        vec![ruling("resolve", "ranged-attack", "")],
+    );
+    let r = p.report();
+    assert!(
+        !p.unchanged() && r.contains("Actions mechanically verified | 0 of 1"),
+        "{r}"
+    );
+    assert!(
+        r.contains("strangle the guard")
+            && r.contains("recognised only part of 1 more (turns 1)")
+            && !r.contains("NOT PROVEN"),
+        "{r}"
+    );
+    let p = play(
+        "I shoot the drone.",
+        vec![no_rule(), ruling("resolve", "ranged-attack", "")],
+    );
+    assert!(
+        p.report()
+            .contains("Actions mechanically verified | 1 of 1"),
+        "a corrected ruling still counts"
+    );
+}
+
+#[test]
+fn a_written_rule_without_a_definition_is_not_a_rule_defect() {
+    let shove =
+        "---\nid: shove\ntype: mechanic\nmechanic: {triggers: shove, expects: Footing}\n---\n";
+    for (footing, origin) in [
+        (
+            "---\nid: footing\ntype: mechanic\n---\nKeep your feet.",
+            Origin::MissingMapping,
+        ),
+        (
+            "---\nid: other\ntype: mechanic\n---\n",
+            Origin::RulesByEngine,
+        ),
+    ] {
+        let (_d, v) = with(&[("Shove.md", shove), ("Footing2.md", footing)]);
+        let p = play_in(&v, "I shove it", vec![ruling("resolve", "shove", "")]);
+        assert_eq!(p.origins(), [origin], "{:?}", p.lines);
+        assert!(
+            p.unchanged()
+                && p.report()
+                    .contains("Actions mechanically verified | 0 of 1")
+        );
+    }
 }

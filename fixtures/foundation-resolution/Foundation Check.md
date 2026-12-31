@@ -1,4 +1,5 @@
 ---
+status: active
 id: foundation-check
 type: mechanic
 tags: [check]

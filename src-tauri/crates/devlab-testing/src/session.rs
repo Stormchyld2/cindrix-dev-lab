@@ -7,9 +7,10 @@
 use std::collections::HashSet;
 use std::io;
 
+use crate::integrity::coverage_limits;
 use devlab_contracts::{
-    ActionRequest, Applicability, Decision, Disposition, Event, Origin, Resolution, RunIdentity,
-    Verdict,
+    ActionRequest, Applicability, CoverageStatus, Decision, Disposition, Event, Origin, Resolution,
+    RunIdentity, Verdict,
 };
 use devlab_intelligence::{Provider, Reply};
 use devlab_knowledge::Vault;
@@ -228,6 +229,7 @@ impl<'a> Session<'a> {
                 seed,
                 vault: vault.fingerprint.clone(),
                 authority: vault.authority.clone(),
+                coverage_limits: coverage_limits(&vault.book),
                 scenario: scene_id.clone(),
                 provider: provider.name(),
             },
@@ -287,7 +289,7 @@ impl<'a> Session<'a> {
             let params: IndexMap<_, _> = m.params.iter().map(|(name, p)| {
                 (name, json!({"choices": p.choices.keys().collect::<Vec<_>>(), "default": p.default}))
             }).collect();
-            json!({"id": note.id, "title": note.title, "needs_target": m.needs_target, "params": params, "rule_text": note.body})
+            json!({"id": note.id, "title": note.title, "authority": note.authority, "needs_target": m.needs_target, "params": params, "rule_text": note.body})
         }).collect();
         let mut shown: HashSet<String> =
             self.engine.mechanics().map(|(n, _)| n.id.clone()).collect();
@@ -304,15 +306,15 @@ impl<'a> Session<'a> {
         for n in notes {
             if shown.insert(n.id.clone()) {
                 blocks += &format!(
-                    "<note id=\"{}\" type=\"{}\">\n{}\n</note>\n",
-                    n.id, n.kind, n.body
+                    "<note id=\"{}\" type=\"{}\" authority=\"{}\">\n{}\n</note>\n",
+                    n.id, n.kind, n.authority, n.body
                 );
             }
         }
         let finding = match (&found.mandatory[..], &found.exemption) {
             ([m, ..], _) => format!("Mandatory mechanic: {}", m.rule),
             (_, Some(x)) => format!("No mechanic applies. {} exempts this action.", x.rule),
-            _ => "No mechanic applies, and no written rule exempts this action. If anything is at stake, report a rule_gap.".into(),
+            _ => "Unknown. No listed trigger matches this action and no written rule exempts it. Report a rule_gap.".into(),
         };
         let recent = &self.recent[self.recent.len().saturating_sub(4)..];
         let prompt = format!(
@@ -422,6 +424,12 @@ impl<'a> Session<'a> {
                 found.faults.join("; ")
             );
             (Origin::MappingOrSetup, format!("[NOT VERIFIED] {why}"), why)
+        } else if let Some(why) = &found.uncertain {
+            (
+                Origin::Unresolved,
+                format!("[NOT VERIFIED] {why}. Say only what your character does"),
+                why.clone(),
+            )
         } else if let Some((m, why)) = found
             .mandatory
             .iter()
@@ -431,7 +439,15 @@ impl<'a> Session<'a> {
                 "\"{}\" calls for {}, which cannot be executed: {why}",
                 m.words, m.rule
             );
-            (Origin::RulesByEngine, format!("[RULE GAP] {gap}"), gap)
+            if m.problem == Some(CoverageStatus::Unmapped) {
+                (
+                    Origin::MissingMapping,
+                    format!("[NO DEFINITION] {gap}"),
+                    gap,
+                )
+            } else {
+                (Origin::RulesByEngine, format!("[RULE GAP] {gap}"), gap)
+            }
         } else if found.mandatory.len() > 1 {
             let list = found
                 .mandatory
@@ -442,7 +458,11 @@ impl<'a> Session<'a> {
             let why = format!(
                 "the action calls for more than one mechanic: {list}. Take them one at a time"
             );
-            (Origin::Enforcement, format!("[NOT VERIFIED] {why}"), why)
+            (
+                Origin::EngineDeficiency,
+                format!("[NOT VERIFIED] {why}"),
+                why,
+            )
         } else {
             return Ok(None);
         };
@@ -502,8 +522,13 @@ impl<'a> Session<'a> {
                 acted = self.log(*r, action, &mut facts, &mut lines)?;
             }
             Ruling::Accepted(d, None) if d.decision == Verdict::RuleGap => {
-                self.finding(Origin::RulesByGm, &d.gap, action)?;
-                lines.push(format!("[RULE GAP] {}", d.gap));
+                self.finding(Origin::Unresolved, &d.gap, action)?;
+                let hint = if found.similar.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}.", found.similar.join(", "))
+                };
+                lines.push(format!("[UNRESOLVED] The engine does not recognise this action, so nothing happened.{hint} The GM suggests a gap: {}", d.gap));
             }
             Ruling::Accepted(d, None) => lines.push(format!("(no rule needed) {}", d.reason)),
         }
@@ -577,8 +602,20 @@ impl<'a> Session<'a> {
             turn: self.turn,
             resolution: Box::new(r.clone()),
         })?;
+        let unmapped = r
+            .coverage
+            .iter()
+            .any(|c| c.status == CoverageStatus::Unmapped);
         for gap in &r.gaps {
-            self.finding(Origin::RulesByEngine, gap, action)?;
+            self.finding(
+                if unmapped {
+                    Origin::MissingMapping
+                } else {
+                    Origin::RulesByEngine
+                },
+                gap,
+                action,
+            )?;
             lines.push(format!("[RULE GAP] {gap}"));
         }
         if matches!(r.disposition, Disposition::Invalid | Disposition::Error) {

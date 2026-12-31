@@ -125,19 +125,29 @@ fn authority_links_and_identify_commands() {
     fs::create_dir(dir.path().join("Old")).unwrap();
     fs::write(
         dir.path().join("Old/README.md"),
-        "No longer in force.\n\n[gone, really](<missing, file.md>)",
+        "No longer in force. Rule.md is current.\n\n[gone, really](<missing, file.md>)",
     )
     .unwrap();
     fs::write(dir.path().join("Rule.md"), "force").unwrap();
     let profile = dir.path().join("authority.json");
-    fs::write(&profile, r#"{"name": "mine", "paths": [{"path": "Old", "class": "archived", "declared_in": "Old/README.md", "quote": "No longer in force."}]}"#).unwrap();
+    fs::write(&profile, r#"{"name": "mine", "paths": [{"path": "Rule.md", "class": "active", "declared_in": "Old/README.md", "quote": "Rule.md is current."}, {"path": "Old", "class": "archived", "declared_in": "Old/README.md", "quote": "No longer in force."}]}"#).unwrap();
     let (v, p) = (dir.path().to_str().unwrap(), profile.to_str().unwrap());
     let text = |args: &[&str]| String::from_utf8(devlab(args).stdout).unwrap();
 
     assert!(
         text(&["check", v, "--authority", p]).contains("authority (mine): 1 active, 1 archived")
     );
-    assert!(!text(&["search", v, "force", "--authority", p]).contains("Old/"));
+    let hits = text(&["search", v, "force", "--authority", p]);
+    assert!(
+        hits.starts_with("[active] Rule.md") && !hits.contains("[archived]"),
+        "{hits}"
+    );
+    let classes = text(&["authority", v, "--authority", p]);
+    assert!(
+        classes.contains("Old/README.md,1,(whole note),archived,no,")
+            && classes.contains("Rule.md,1,(whole note),active,yes,"),
+        "{classes}"
+    );
     assert!(
         text(&["search", v, "force", "--history", "--authority", p])
             .contains("[archived] Old/README.md")

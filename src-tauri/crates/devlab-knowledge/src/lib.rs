@@ -220,6 +220,28 @@ impl Vault {
             links.extend(found.into_iter().map(|l| (notes.len(), l)));
             notes.push(note);
         }
+        let mut undeclared: BTreeMap<&str, usize> = BTreeMap::new();
+        for n in notes.iter().filter(|n: &&Note| n.basis == UNDECLARED) {
+            *undeclared
+                .entry(
+                    n.path
+                        .split_once('/')
+                        .map_or("(top folder)", |(root, _)| root),
+                )
+                .or_default() += 1;
+        }
+        for (root, count) in undeclared {
+            let how = if classes.has_profile {
+                "no declaration in the authority profile covers them"
+            } else {
+                "they have no status and no authority profile applies"
+            };
+            problems.push(issue(
+                "undeclared authority",
+                root,
+                format!("{count} note(s) not used as rules: {how}"),
+            ));
+        }
         let mut vault = Self {
             root,
             book: Arc::default(),
@@ -408,8 +430,10 @@ impl Vault {
     }
 }
 
+const UNDECLARED: &str = "nothing shows that it is in force";
+
 /// Combines what the note says about itself with what its repository declares. Neither can raise
-/// the other: the more restrictive one stands.
+/// the other: the more restrictive one stands. A note that neither covers is not used.
 fn standing(
     rel: &str,
     meta: &Value,
@@ -437,8 +461,8 @@ fn standing(
         .map(|_| Authority::Superseded);
     let own = own.max(replaced);
     let declared = classes.path(rel);
-    if let (Some(Authority::Active), Some((d, basis))) = (own, declared)
-        && d != Authority::Active
+    if let (Some(Authority::Active), Some((d, basis))) = (own, &declared)
+        && !d.in_force()
     {
         problems.push(issue(
             "authority conflict",
@@ -447,10 +471,14 @@ fn standing(
         ));
     }
     match (own, declared) {
-        (Some(o), Some((d, basis))) if d >= o => (d, basis.into()),
-        (None, Some((d, basis))) => (d, basis.into()),
+        (Some(o), Some((d, basis))) if d >= o => (d, basis),
+        (None, Some((d, basis))) => (d, basis),
+        // Under a profile, a folder nobody declared cannot declare itself.
+        (Some(o), None) if classes.has_profile && o < Authority::Unresolved => {
+            (Authority::Unresolved, UNDECLARED.into())
+        }
         (Some(o), _) => (o, "the note's own frontmatter".into()),
-        (None, None) => (Authority::Active, "nothing marks it otherwise".into()),
+        (None, None) => (Authority::Unresolved, UNDECLARED.into()),
     }
 }
 
@@ -523,13 +551,19 @@ fn parse(
         .trim_end_matches(".md");
     let field = |k: &str| meta.get(k).and_then(text);
     let (mut authority, mut basis) = standing(rel, &meta, classes, problems);
-    if faulty && authority == Authority::Active {
+    if faulty && (authority.in_force() || basis == UNDECLARED) {
         (authority, basis) = (
             Authority::Unresolved,
             "its frontmatter cannot be read, so its status is unknown".into(),
         );
     }
-    let (body, withheld) = classes.sections(rel, body, problems);
+    let (body, withheld, passages) = classes.sections(rel, body, first, problems);
+    if authority.in_force() && body.is_empty() && !withheld.is_empty() {
+        (authority, basis) = (
+            Authority::Unresolved,
+            "none of its sections is in force as a whole".into(),
+        );
+    }
     let note = Note {
         id: field("id").unwrap_or_else(|| stem.into()),
         title: field("title").unwrap_or_else(|| stem.into()),
@@ -542,6 +576,7 @@ fn parse(
         tags: strings(meta.get("tags")),
         body,
         withheld,
+        passages,
         path: rel.into(),
         links: names,
         meta,
@@ -553,11 +588,19 @@ fn parse(
 mod tests {
     use super::*;
 
+    /// Notes are marked active unless they say otherwise.
     fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
         for (name, text) in files {
             let p = dir.path().join(name);
             fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let text = match text.split_once('\n') {
+                _ if text.contains("status:") => text.to_string(),
+                Some((top, rest)) if top.trim() == "---" => {
+                    format!("{top}\nstatus: active\n{rest}")
+                }
+                _ => format!("---\nstatus: active\n---\n{text}"),
+            };
             fs::write(p, text).unwrap();
         }
         let v = Vault::open(dir.path()).unwrap();

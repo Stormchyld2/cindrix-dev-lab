@@ -1,4 +1,5 @@
 ---
+status: active
 id: opposed-check
 type: mechanic
 mechanic:

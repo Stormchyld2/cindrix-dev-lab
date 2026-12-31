@@ -35,6 +35,8 @@ pub fn link_name(reference: &str) -> &str {
 pub enum Authority {
     /// Current and able to supply rules.
     Active,
+    /// In force while its values are tested or calibrated. Supplies rules, and is marked wherever shown.
+    Provisional,
     /// Current, but its repository says it owns no rules: registers, templates, derived texts.
     Reference,
     Proposed,
@@ -45,10 +47,16 @@ pub enum Authority {
 }
 
 impl Authority {
+    /// True for rules that are in force. A proposal is not, however likely it is to be approved.
+    pub fn in_force(self) -> bool {
+        matches!(self, Self::Active | Self::Provisional)
+    }
+
     /// Reads a written status. `None` means the word is not a recognised status.
     pub fn from_status(status: &str) -> Option<Self> {
         Some(match key(status).as_str() {
-            "active" | "current" | "approved" | "provisional" => Self::Active,
+            "active" | "current" | "approved" => Self::Active,
+            "provisional" => Self::Provisional,
             "reference" => Self::Reference,
             "proposed" | "draft" => Self::Proposed,
             "archived" | "historical" | "retired" => Self::Archived,
@@ -64,12 +72,24 @@ impl fmt::Display for Authority {
         f.write_str(match self {
             Self::Active => "active",
             Self::Reference => "reference",
+            Self::Provisional => "provisional",
             Self::Proposed => "proposed",
             Self::Unresolved => "unresolved",
             Self::Archived => "archived",
             Self::Superseded => "superseded",
         })
     }
+}
+
+/// One section of a note, and why it was or was not used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passage {
+    /// First line in the file.
+    pub line: usize,
+    pub heading: String,
+    pub authority: Authority,
+    pub included: bool,
+    pub basis: String,
 }
 
 #[derive(Debug, Clone)]
@@ -85,8 +105,10 @@ pub struct Note {
     pub meta: Value,
     /// Text that may be used as rules.
     pub body: String,
-    /// Sections left out of `body` because they are proposed, superseded or unresolved.
+    /// Sections left out of `body` because nothing proves that all of their text is in force.
     pub withheld: String,
+    /// Every section with its own classification. Empty when the note is classed as a whole.
+    pub passages: Vec<Passage>,
     /// Relative to the vault root, always with forward slashes.
     pub path: String,
     /// Note names, or vault-relative paths without `.md`. Both resolve through [`RuleBook::find`].
@@ -96,7 +118,7 @@ pub struct Note {
 impl Note {
     /// Everything else is indexed and searchable but never used as a rule.
     pub fn active(&self) -> bool {
-        self.authority == Authority::Active
+        self.authority.in_force()
     }
 
     fn stem(&self) -> &str {
@@ -176,7 +198,10 @@ pub enum CoverageStatus {
     NotApplicable,
     Blocked,
     Unresolved,
+    /// No such rule is in force.
     Missing,
+    /// The rule is written, but has no definition the engine can run.
+    Unmapped,
     Contradiction,
     Error,
 }
@@ -276,15 +301,21 @@ pub struct Decision {
     pub reason: String,
 }
 
-/// Ruleset defects, AI mistakes and faulty mappings are three different problems.
+/// Whose problem a finding is. Failing to recognise an action is never a defect in the rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
+    /// The rules in force contradict each other, refer to a rule that is not there, or are silent.
     RulesByEngine,
-    RulesByGm,
+    /// The rule is written, but the engine has no definition to run. Says nothing about the rule.
+    MissingMapping,
+    /// The engine cannot tell which rules apply. The GM may suggest a gap, which nobody has confirmed.
+    Unresolved,
     AiError,
-    /// The engine refused a ruling, or could not verify an action.
+    /// The AI's ruling contradicted the engine's finding and was refused.
     Enforcement,
+    /// The rules may be fine, but this engine cannot play the action.
+    EngineDeficiency,
     MappingOrSetup,
 }
 
@@ -299,20 +330,44 @@ pub struct Match {
     pub source: String,
     /// Why the rule cannot run, or `None` when it can.
     pub not_executable: Option<String>,
+    /// The kind of problem behind `not_executable`.
+    pub problem: Option<CoverageStatus>,
+}
+
+/// What the engine can say about an action before the GM is asked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conclusion {
+    /// The engine cannot tell which rules apply. It never means that none do.
+    #[default]
+    Unknown,
+    /// At least one listed rule applies. Others that nobody listed might too.
+    Mandatory,
+    /// A written rule says no mechanic is needed.
+    Exempt,
 }
 
 /// The engine's own finding about which rules an action calls for.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Applicability {
+    pub conclusion: Conclusion,
     pub mandatory: Vec<Match>,
     /// The written rule that says this action needs no mechanic.
     pub exemption: Option<Match>,
     /// Why no exemption was accepted, when one was considered.
     pub exemption_refused: Option<String>,
-    /// Every other known mechanic, with the reason it was ruled out.
+    /// Mechanics shown not to apply, with the reason.
     pub ruled_out: Vec<Coverage>,
+    /// Mechanics whose listed words do not appear. That is not proof that they do not apply.
+    pub not_matched: Vec<String>,
+    /// Parts of the action that no matched rule or exemption accounts for.
+    pub unexamined: Vec<String>,
+    /// Words close to a listed one, which may be misspellings.
+    pub similar: Vec<String>,
     /// Faulty definitions. While any exist, applicability cannot be established.
     pub faults: Vec<String>,
+    /// Why the words that matched cannot be taken at face value, such as a negation.
+    pub uncertain: Option<String>,
 }
 
 /// A link to a Markdown note that does not resolve.
@@ -368,6 +423,8 @@ pub struct RunIdentity {
     pub vault: String,
     /// How note authority was decided.
     pub authority: String,
+    /// Why this run cannot show that every applicable rule was used. Never empty.
+    pub coverage_limits: Vec<String>,
     pub scenario: String,
     pub provider: String,
 }

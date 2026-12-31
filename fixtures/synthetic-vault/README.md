@@ -1,4 +1,5 @@
 ---
+status: active
 type: meta
 ---
 # Sample vault
