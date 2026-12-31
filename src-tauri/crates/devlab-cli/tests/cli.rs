@@ -60,3 +60,24 @@ fn strict_check_fails_on_issues() {
     assert_eq!(devlab(&["check", v]).status.code(), Some(0));
     assert_eq!(devlab(&["check", v, "--strict"]).status.code(), Some(1));
 }
+
+#[test]
+fn authority_links_and_identify_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("Old")).unwrap();
+    fs::write(dir.path().join("Old/README.md"), "No longer in force.\n\n[gone, really](<missing, file.md>)").unwrap();
+    fs::write(dir.path().join("Rule.md"), "force").unwrap();
+    let profile = dir.path().join("authority.json");
+    fs::write(&profile, r#"{"name": "mine", "paths": [{"path": "Old", "class": "archived", "declared_in": "Old/README.md", "quote": "No longer in force."}]}"#).unwrap();
+    let (v, p) = (dir.path().to_str().unwrap(), profile.to_str().unwrap());
+    let text = |args: &[&str]| String::from_utf8(devlab(args).stdout).unwrap();
+
+    assert!(text(&["check", v, "--authority", p]).contains("authority (mine): 1 active, 1 archived"));
+    assert!(!text(&["search", v, "force", "--authority", p]).contains("Old/"));
+    assert!(text(&["search", v, "force", "--history", "--authority", p]).contains("[archived] Old/README.md"));
+    let links = text(&["links", v, "--authority", p]);
+    assert_eq!(links.lines().nth(1), Some(r#"Old/README.md,archived,3,"missing, file.md","Old/missing, file.md",no such file,"#));
+    let sample = fixture("synthetic-vault");
+    assert!(text(&["identify", sample.to_str().unwrap(), "I shoot"]).contains("ranged-attack"));
+    assert_eq!(devlab(&["check", v, "--authority", "nowhere.json"]).status.code(), Some(2));
+}

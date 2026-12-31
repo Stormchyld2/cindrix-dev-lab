@@ -1,0 +1,21 @@
+{
+  "name": "Cindrix Foundation conventions",
+  "about": "Maps folders to the authority the repository itself declares. A rule counts only if its quote is still in the file named by declared_in. The most specific path wins. Classes: active, reference, proposed, archived, superseded.",
+  "paths": [
+    {"path": "Archive", "class": "archived", "declared_in": "Archive/README.md", "quote": "Archived material has no active authority."},
+    {"path": "Archive/Superseded Material", "class": "superseded", "declared_in": "Archive/Superseded Material/README.md", "quote": "Hold approved, proposed or provisional provisions that a later explicit owner decision superseded"},
+    {"path": "Development/Proposed Material", "class": "proposed", "declared_in": "Development/Proposed Material/README.md", "quote": "Nothing here is approved."},
+    {"path": "Development", "class": "reference", "declared_in": "Development/README.md", "quote": "Records here point to, and do not restate, authoritative content."},
+    {"path": "Governance", "class": "reference", "declared_in": "Governance/README.md", "quote": "these documents control process and standards"},
+    {"path": "Templates", "class": "reference", "declared_in": "Templates/README.md", "quote": "a template defines what information to develop, never creative content or mechanics"},
+    {"path": "Validation", "class": "reference", "declared_in": "Validation/README.md", "quote": "It never replaces the authoritative rule or record it tests"},
+    {"path": "Publication", "class": "reference", "declared_in": "Publication/README.md", "quote": "Publication manuscripts are derived products."},
+    {"path": "Player Resources", "class": "reference", "declared_in": "Player Resources/README.md", "quote": "Player resources must reference authoritative mechanics rather than create competing mechanical rules."},
+    {"path": "Research/Cindrix Rules Reference and GM Screen - Working Design.md", "class": "reference", "declared_in": "Research/Cindrix Rules Reference and GM Screen - Working Design.md", "quote": "Not a software implementation authorization, final specification, public SRD licensing decision, or new mechanical rule."},
+    {"path": "Research/External References/Comparative SRD Research.md", "class": "reference", "declared_in": "Research/External References/Comparative SRD Research.md", "quote": "Status: Non-authoritative research only."},
+    {"path": "Research/External References/Comparative Research Register.md", "class": "reference", "declared_in": "Research/External References/Comparative Research Register.md", "quote": "Non-authoritative research tracking register."},
+    {"path": "Research/External References/Cindrix Foundation - Approved Research Decisions.md", "class": "reference", "declared_in": "Research/External References/Cindrix Foundation - Approved Research Decisions.md", "quote": "Do not implement an item merely because it appears here."},
+    {"path": "Research/External References/Cindrix Foundation - Expansion Register FEX-01 to FEX-41.md", "class": "reference", "declared_in": "Research/External References/Cindrix Foundation - Expansion Register FEX-01 to FEX-41.md", "quote": "Status: owner-supplied register, preserved verbatim"}
+  ],
+  "section_index": "Development/CANON-RULE-LEVEL-INDEX.md"
+}

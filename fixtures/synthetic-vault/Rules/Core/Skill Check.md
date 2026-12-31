@@ -3,6 +3,7 @@ id: skill-check
 type: mechanic
 tags: [check]
 mechanic:
+  triggers: [hack, repair, bypass]
   resolution: "[[D100 Resolution]]"
   params:
     skill:

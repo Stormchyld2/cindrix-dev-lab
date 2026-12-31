@@ -139,7 +139,7 @@ fn inactive_and_conflicting_rules_are_not_used() {
 fn other_dice_systems_work() {
     let (_d, v) = vault(&[VEGA,
         ("D20.md", "id: d20\ntype: resolution\nresolution: {roll: 1d20 + actor.might, outcomes: [{name: hit, when: roll >= goal, success: true}, {name: miss, when: roll < goal, success: false}]}"),
-        ("Lift.md", "id: lift\ntype: mechanic\nmechanic: {resolution: d20, target: 15, effects: [{outcome: [hit, miss]}]}")]);
+        ("Lift.md", "id: lift\ntype: mechanic\nmechanic: {triggers: lift, resolution: d20, target: 15, effects: [{outcome: [hit, miss]}]}")]);
     assert_eq!(integrity::check(&Engine::new(v.book.clone(), Dice::seeded(0))), []);
     let mut e = Engine::new(v.book, dice(&[("1d20", 12), ("1d20", 11)]));
     let got: Vec<_> = (0..2).map(|_| act(&mut e, "lift", "", &[]).outcome.unwrap()).collect();
@@ -155,7 +155,7 @@ fn integrity_check_finds_exactly_the_planted_holes() {
 
 #[test]
 fn integrity_check_finds_misspelled_values() {
-    let (_d, v) = vault(&[VEGA, ("Hit.md", "type: mechanic\nmechanic: {requires: {when: actor.hpp > 0}, effects: [{do: ['harm = 1d6', 'actor.hp -= hram']}]}")]);
+    let (_d, v) = vault(&[VEGA, ("Hit.md", "type: mechanic\nmechanic: {triggers: hit, requires: {when: actor.hpp > 0}, effects: [{do: ['harm = 1d6', 'actor.hp -= hram']}]}")]);
     let found = integrity::check(&Engine::new(v.book, Dice::seeded(0)));
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].detail.contains("actor.hpp") && found[1].detail.contains("hram"));
@@ -235,7 +235,7 @@ fn unusable_rulings_get_one_retry_and_are_never_rule_gaps() {
     ];
     for b in bad {
         let mut gm = Fake { rulings: [b.clone(), b.clone()].into(), ..Default::default() };
-        let (lines, events, state) = play(&mut gm, "I grapple");
+        let (lines, events, state) = play(&mut gm, "I shoot the drone");
         assert!(lines[0].starts_with("[AI ERROR]"), "{b}");
         assert_eq!(origins(&events), [Origin::AiError, Origin::AiError], "{b}");
         assert_eq!(&state, start_state(&events));

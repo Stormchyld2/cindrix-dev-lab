@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devlab_contracts::{ActionRequest, Event, Issue};
 use devlab_intelligence::{LocalServer, Provider, Scripted};
-use devlab_knowledge::Vault;
+use devlab_knowledge::{Profile, Vault};
 use devlab_mechanics::formula::{Formula, Lookup, Val};
 use devlab_mechanics::{Dice, Engine};
 use devlab_storage::RunFolder;
@@ -20,6 +20,9 @@ use devlab_testing::{integrity, report};
 #[derive(Parser)]
 #[command(name = "devlab", version, about = "Playtest a Markdown ruleset")]
 struct Cli {
+    /// Authority profile (JSON) to use instead of a built-in one
+    #[arg(long, global = true, value_name = "FILE")]
+    authority: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -35,6 +38,23 @@ enum Command {
         /// Exit with 1 if there are issues
         #[arg(long)]
         strict: bool,
+    },
+    /// Find notes by keyword (no AI). Only active rules, unless --history is given
+    Search {
+        vault: PathBuf,
+        query: String,
+        /// Include proposed, archived and superseded material, each marked as such
+        #[arg(long)]
+        history: bool,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// List every broken link as CSV (no AI)
+    Links { vault: PathBuf },
+    /// Show which mechanics an action calls for (no AI)
+    Identify {
+        vault: PathBuf,
+        action: String,
     },
     /// Evaluate a dice formula (no AI)
     Roll {
@@ -107,8 +127,12 @@ fn seed_or_clock(seed: Option<u64>) -> u64 {
     seed.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64 % 1_000_000_000))
 }
 
-fn open(path: &Path) -> Result<Vault, String> {
-    Vault::open(path).map_err(|e| format!("cannot open the vault {}: {e}", path.display()))
+fn open(path: &Path, authority: Option<&Path>) -> Result<Vault, String> {
+    let profile = authority.map(|p| {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+        Profile::from_json(&text)
+    }).transpose()?;
+    Vault::open_with(path, profile).map_err(|e| format!("cannot open the vault {}: {e}", path.display()))
 }
 
 struct NoValues;
@@ -118,10 +142,15 @@ impl Lookup for NoValues {
     }
 }
 
-fn check(path: &Path, limit: usize, strict: bool) -> Result<bool, String> {
-    let vault = open(path)?;
+fn cell(text: &str) -> String {
+    if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.into() }
+}
+
+fn check(vault: &Vault, limit: usize, strict: bool) -> Result<bool, String> {
     println!("{} notes, fingerprint {}", vault.book.notes.len(), vault.fingerprint);
     println!("  {}", vault.counts().iter().map(|(k, n)| format!("{n} {k}")).collect::<Vec<_>>().join(", "));
+    println!("  authority ({}): {}", vault.authority,
+        vault.authority_counts().iter().map(|(a, n)| format!("{n} {a}")).collect::<Vec<_>>().join(", "));
     let issues: Vec<Issue> = [vault.problems.clone(), integrity::check(&Engine::new(vault.book.clone(), Dice::seeded(0)))].concat();
     let mut kinds: BTreeMap<&str, Vec<&Issue>> = BTreeMap::new();
     issues.iter().for_each(|i| kinds.entry(&i.kind).or_default().push(i));
@@ -136,8 +165,8 @@ fn check(path: &Path, limit: usize, strict: bool) -> Result<bool, String> {
     Ok(issues.is_empty() || !strict)
 }
 
-fn play(a: Play) -> Result<bool, String> {
-    let vault = open(&a.vault)?;
+fn play(a: Play, authority: Option<&Path>) -> Result<bool, String> {
+    let vault = open(&a.vault, authority)?;
     let mut provider: Box<dyn Provider> = match (a.gm, &a.script) {
         (Gm::Scripted, Some(path)) => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -205,8 +234,36 @@ fn play(a: Play) -> Result<bool, String> {
 }
 
 fn run(cli: Cli) -> Result<bool, String> {
+    let authority = cli.authority.as_deref();
     match cli.command {
-        Command::Check { vault, limit, strict } => check(&vault, limit, strict),
+        Command::Check { vault, limit, strict } => check(&open(&vault, authority)?, limit, strict),
+        Command::Search { vault, query, history, limit } => {
+            let vault = open(&vault, authority)?;
+            let hits = if history { vault.search_history(&query, limit) } else { vault.search(&query, limit) };
+            for n in &hits {
+                println!("[{}] {}  ({})", n.authority, n.path, n.basis);
+                if history && !n.withheld.is_empty() {
+                    println!("    has sections that are not in force; they are not used as rules");
+                }
+            }
+            println!("{} note(s)", hits.len());
+            Ok(true)
+        }
+        Command::Links { vault } => {
+            let vault = open(&vault, authority)?;
+            println!("source,source_authority,line,link,unresolved_target,classification,candidates");
+            for b in &vault.broken_links {
+                let row = [b.source.clone(), b.source_authority.to_string(), b.line.to_string(), b.link.clone(), b.target.clone(),
+                           b.class.to_string(), b.candidates.join("; ")];
+                println!("{}", row.iter().map(|c| cell(c)).collect::<Vec<_>>().join(","));
+            }
+            Ok(true)
+        }
+        Command::Identify { vault, action } => {
+            let found = Engine::new(open(&vault, authority)?.book, Dice::seeded(0)).identify(&action);
+            println!("{}", serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?);
+            Ok(true)
+        }
         Command::Roll { formula, seed } => {
             let seed = seed_or_clock(seed);
             let mut dice = Dice::seeded(seed);
@@ -218,7 +275,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         }
         Command::Resolve { vault, mechanic, actor, target, params, seed, json } => {
             let seed = seed_or_clock(seed);
-            let mut engine = Engine::new(open(&vault)?.book, Dice::seeded(seed));
+            let mut engine = Engine::new(open(&vault, authority)?.book, Dice::seeded(seed));
             let r = engine.resolve(ActionRequest { mechanic, actor, target, params: params.into_iter().collect() });
             if json {
                 println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
@@ -228,7 +285,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             }
             Ok(true)
         }
-        Command::Play(a) => play(a),
+        Command::Play(a) => play(a, authority),
     }
 }
 

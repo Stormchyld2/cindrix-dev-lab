@@ -1,6 +1,7 @@
 //! Types shared by every engine crate. No behaviour beyond note lookup.
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -20,16 +21,64 @@ pub fn link_name(reference: &str) -> &str {
     }
 }
 
+/// What standing a note has as a source of rules. Later variants are more restrictive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Authority {
+    /// Current and able to supply rules.
+    Active,
+    /// Current, but its repository says it owns no rules: registers, templates, derived texts.
+    Reference,
+    Proposed,
+    /// Its standing could not be established, so it is not used.
+    Unresolved,
+    Archived,
+    Superseded,
+}
+
+impl Authority {
+    /// Reads a written status. `None` means the word is not a recognised status.
+    pub fn from_status(status: &str) -> Option<Self> {
+        Some(match key(status).as_str() {
+            "active" | "current" | "approved" | "provisional" => Self::Active,
+            "reference" => Self::Reference,
+            "proposed" | "draft" => Self::Proposed,
+            "archived" | "historical" | "retired" => Self::Archived,
+            "superseded" | "replaced" => Self::Superseded,
+            "unresolved" => Self::Unresolved,
+            _ => return None,
+        })
+    }
+}
+
+impl fmt::Display for Authority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Active => "active",
+            Self::Reference => "reference",
+            Self::Proposed => "proposed",
+            Self::Unresolved => "unresolved",
+            Self::Archived => "archived",
+            Self::Superseded => "superseded",
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Note {
     pub id: String,
     pub title: String,
     pub kind: String,
-    pub status: String,
+    pub authority: Authority,
+    /// Why the note has that authority, such as the file that declares it.
+    pub basis: String,
     pub aliases: Vec<String>,
     pub tags: Vec<String>,
     pub meta: Value,
+    /// Text that may be used as rules.
     pub body: String,
+    /// Sections left out of `body` because they are proposed, superseded or unresolved.
+    pub withheld: String,
     /// Relative to the vault root, always with forward slashes.
     pub path: String,
     /// Note names, or vault-relative paths without `.md`. Both resolve through [`RuleBook::find`].
@@ -37,9 +86,9 @@ pub struct Note {
 }
 
 impl Note {
-    /// Proposed, archived and superseded material is indexed but never used as a rule.
+    /// Everything else is indexed and searchable but never used as a rule.
     pub fn active(&self) -> bool {
-        !matches!(self.status.as_str(), "proposed" | "draft" | "archived" | "superseded")
+        self.authority == Authority::Active
     }
 
     fn stem(&self) -> &str {
@@ -211,7 +260,73 @@ pub enum Origin {
     RulesByEngine,
     RulesByGm,
     AiError,
+    /// The engine refused a ruling, or could not verify an action.
+    Enforcement,
     MappingOrSetup,
+}
+
+/// A rule the engine found in the player's words, without asking the AI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Match {
+    /// Note id, or the name in the inventory when no such note exists.
+    pub rule: String,
+    /// The words that matched.
+    pub words: String,
+    /// The note or inventory that lists the rule.
+    pub source: String,
+    /// Why the rule cannot run, or `None` when it can.
+    pub not_executable: Option<String>,
+}
+
+/// The engine's own finding about which rules an action calls for.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Applicability {
+    pub mandatory: Vec<Match>,
+    /// The written rule that says this action needs no mechanic.
+    pub exemption: Option<Match>,
+    /// Why no exemption was accepted, when one was considered.
+    pub exemption_refused: Option<String>,
+    /// Every other known mechanic, with the reason it was ruled out.
+    pub ruled_out: Vec<Coverage>,
+    /// Faulty definitions. While any exist, applicability cannot be established.
+    pub faults: Vec<String>,
+}
+
+/// A link to a Markdown note that does not resolve.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenLink {
+    pub source: String,
+    pub source_authority: Authority,
+    pub line: usize,
+    pub link: String,
+    /// The vault path the link points to, or the note name for a wikilink.
+    pub target: String,
+    pub class: LinkFault,
+    /// Files elsewhere in the vault with the same filename.
+    pub candidates: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkFault {
+    /// No file at the path, but one with that filename exists elsewhere.
+    FoundElsewhere,
+    /// No file with that filename exists in the vault.
+    Missing,
+    OutsideVault,
+    /// A wikilink that matches no note.
+    NoSuchNote,
+}
+
+impl fmt::Display for LinkFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::FoundElsewhere => "target exists at another path",
+            Self::Missing => "no such file",
+            Self::OutsideVault => "points outside the vault",
+            Self::NoSuchNote => "no such note",
+        })
+    }
 }
 
 /// A problem found by reading the vault, without playing.
@@ -228,6 +343,8 @@ pub struct RunIdentity {
     pub rng: String,
     pub seed: u64,
     pub vault: String,
+    /// How note authority was decided.
+    pub authority: String,
     pub scenario: String,
     pub provider: String,
 }
@@ -245,6 +362,9 @@ pub struct ModelCall {
 pub enum Event {
     Start { identity: RunIdentity, state: State },
     Action { turn: u32, actor: String, text: String },
+    Applicability { turn: u32, found: Applicability },
+    /// The engine's judgement of a GM ruling, with the reason.
+    Enforcement { turn: u32, accepted: bool, basis: String },
     Decision { turn: u32, decision: Option<Decision> },
     Resolution { turn: u32, resolution: Box<Resolution> },
     Finding { turn: u32, origin: Origin, detail: String, action: String },

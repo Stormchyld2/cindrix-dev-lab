@@ -114,7 +114,7 @@ impl Engine {
         };
         let note = &self.book.notes[i];
         match &self.rules[i] {
-            _ if !note.active() => Err((Status::Missing, format!("'{name}' exists only as {} material", note.status))),
+            _ if !note.active() => Err((Status::Missing, format!("'{name}' exists only as {} material", note.authority))),
             Some(Ok(Some(rule))) => Ok((note, rule)),
             Some(Ok(None)) => Err((Status::Missing, format!("'{name}' has text but no executable definition"))),
             Some(Err(e)) => Err((Status::Error, format!("'{name}' has a faulty definition: {e}"))),

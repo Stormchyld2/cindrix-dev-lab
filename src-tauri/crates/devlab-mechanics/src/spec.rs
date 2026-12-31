@@ -45,6 +45,10 @@ pub struct Mechanic {
     pub resolution: Option<String>,
     #[serde(default)]
     pub needs_target: bool,
+    /// Words in a player's action that make this mechanic mandatory. The note's id, title and
+    /// aliases always count too.
+    #[serde(default, deserialize_with = "many")]
+    pub triggers: Vec<String>,
     #[serde(default)]
     pub params: IndexMap<String, ParamSpec>,
     /// Rules this one relies on. Any that cannot run stop the action.
@@ -160,8 +164,29 @@ pub struct Outcome {
     pub success: bool,
 }
 
+/// Acts that the written rules say need no mechanic.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exemption {
+    #[serde(deserialize_with = "many")]
+    pub covers: Vec<String>,
+}
+
+/// A rule that the source material says must exist, listed whether or not it has a definition.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expected {
+    pub rule: String,
+    #[serde(default, deserialize_with = "many")]
+    pub triggers: Vec<String>,
+    /// Where the source material states the rule.
+    pub source: String,
+}
+
 #[derive(Debug, Clone)]
 pub enum Rule {
+    Exemption(Exemption),
+    Inventory(Vec<Expected>),
     Mechanic(Mechanic),
     Condition(Condition),
     Resolution(Ladder),
@@ -172,7 +197,7 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
     fn read<T: serde::de::DeserializeOwned>(v: &Value, wrap: fn(T) -> Rule) -> Result<Option<Rule>, String> {
         T::deserialize(v).map(|t| Some(wrap(t))).map_err(|e| e.to_string())
     }
-    if !matches!(note.kind.as_str(), "mechanic" | "condition" | "resolution") {
+    if !matches!(note.kind.as_str(), "mechanic" | "condition" | "resolution" | "exemption" | "inventory") {
         return None;
     }
     let Some(block) = note.meta.get(&note.kind).filter(|b| !b.is_null()) else {
@@ -181,6 +206,8 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
     let rule = match note.kind.as_str() {
         "mechanic" => read(block, Rule::Mechanic),
         "condition" => read(block, Rule::Condition),
+        "exemption" => read(block, Rule::Exemption),
+        "inventory" => read(block, Rule::Inventory),
         _ => read(block, Rule::Resolution),
     };
     Some(match rule {

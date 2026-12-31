@@ -10,3 +10,6 @@ A synthetic test game. Only the D100 ladder and difficulty modifiers in [[D100 R
 It has three deliberate holes for the lab to find: [[Suppressing Fire]] depends on a Morale rule
 that does not exist, [[First Aid]] only says a critical failure "makes things worse", and nothing covers
 grappling.
+
+Each mechanic lists the words that call for it under `triggers`. [[Routine Actions]] is the only thing that
+lets an action go without a mechanic.

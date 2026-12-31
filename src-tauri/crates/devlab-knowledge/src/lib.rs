@@ -9,11 +9,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
-use devlab_contracts::{Issue, Note, RuleBook, key, link_name};
+use devlab_contracts::{Authority, BrokenLink, Issue, LinkFault, Note, RuleBook, key, link_name};
 use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
+
+mod authority;
+pub use authority::Profile;
+use authority::{Classifier, Texts};
 
 static FRONT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?sm)\A---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\z)").unwrap());
@@ -31,6 +35,9 @@ pub struct Vault {
     pub root: PathBuf,
     pub book: Arc<RuleBook>,
     pub problems: Vec<Issue>,
+    pub broken_links: Vec<BrokenLink>,
+    /// The authority profile in use.
+    pub authority: String,
     /// Changes whenever any note's path or content changes.
     pub fingerprint: String,
 }
@@ -56,27 +63,42 @@ fn text(v: &Value) -> Option<String> {
     }
 }
 
-/// Drops fenced blocks and inline code, whose brackets are not links.
-fn without_code(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut fence: Option<(char, usize)> = None;
-    for line in body.lines() {
+/// Tracks fenced code blocks line by line.
+#[derive(Default)]
+struct Fence(Option<(char, usize)>);
+
+impl Fence {
+    /// True for lines inside a fence and for the fence markers themselves.
+    fn inside(&mut self, line: &str) -> bool {
         let t = line.trim_start();
         let c = t.chars().next().unwrap_or(' ');
         let run = t.chars().take_while(|&x| x == c).count();
         let marks = matches!(c, '`' | '~') && run >= 3;
-        match fence {
+        match self.0 {
             Some((f, n)) => {
                 if marks && c == f && run >= n && t[run..].trim().is_empty() {
-                    fence = None;
+                    self.0 = None;
                 }
+                true
             }
-            None if marks => fence = Some((c, run)),
-            None => {
-                out.push_str(&INLINE_CODE.replace_all(line, ""));
-                out.push('\n');
+            None if marks => {
+                self.0 = Some((c, run));
+                true
             }
+            None => false,
         }
+    }
+}
+
+/// Blanks fenced blocks and inline code, whose brackets are not links. Line numbers are kept.
+fn without_code(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut fence = Fence::default();
+    for line in body.lines() {
+        if !fence.inside(line) {
+            out.push_str(&INLINE_CODE.replace_all(line, ""));
+        }
+        out.push('\n');
     }
     out
 }
@@ -108,14 +130,28 @@ fn join(from: &str, link: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// A link as written, before it is resolved.
+struct Link {
+    line: usize,
+    written: String,
+    target: String,
+    /// An ordinary Markdown link, which names a path. Wikilinks name a note.
+    is_path: bool,
+}
+
 impl Vault {
+    /// Uses a built-in authority profile when the vault declares the conventions it describes.
     pub fn open(root: &Path) -> io::Result<Self> {
+        Self::open_with(root, None)
+    }
+
+    pub fn open_with(root: &Path, profile: Option<Profile>) -> io::Result<Self> {
         let root = root.canonicalize()?;
         if !root.is_dir() {
             return Err(io::Error::other(format!("{} is not a folder", root.display())));
         }
-        let (mut notes, mut problems) = (vec![], vec![]);
-        let mut md_links: Vec<(usize, String)> = vec![];
+        let (mut texts, mut problems) = (Texts::new(), vec![]);
+        let mut order = vec![];
         let mut hash = Sha256::new();
         // Links on disk are not followed, so a vault cannot pull in files from outside itself.
         let walk = WalkDir::new(&root).sort_by_file_name().into_iter().filter_entry(|e| {
@@ -144,53 +180,84 @@ impl Vault {
             hash.update(rel.as_bytes());
             hash.update([0]);
             hash.update(Sha256::digest(&raw));
-            let found = parse(&rel, &String::from_utf8_lossy(&raw), &mut problems);
-            md_links.extend(found.1.into_iter().map(|l| (notes.len(), l)));
-            notes.push(found.0);
+            texts.insert(rel.clone(), String::from_utf8_lossy(&raw).into_owned());
+            order.push(rel);
         }
         let fingerprint = hash.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
-        let mut vault = Self { root, book: Arc::default(), problems, fingerprint };
-        vault.link_paths(&mut notes, md_links);
+        let profile = profile.or_else(|| Profile::built_in(&texts));
+        let classes = Classifier::new(profile, &texts, &mut problems);
+        let (mut notes, mut links) = (vec![], vec![]);
+        for rel in &order {
+            let (note, found) = parse(rel, &texts[rel], &classes, &mut problems);
+            links.extend(found.into_iter().map(|l| (notes.len(), l)));
+            notes.push(note);
+        }
+        let mut vault = Self { root, book: Arc::default(), problems, broken_links: vec![], authority: classes.name, fingerprint };
+        vault.link_paths(&mut notes, &links);
         vault.book = Arc::new(RuleBook::new(notes));
-        vault.check_names();
+        vault.check_names(&links);
         Ok(vault)
     }
 
+    fn broken(&mut self, notes: &[Note], from: usize, link: &Link, target: &str, class: LinkFault) {
+        let name = target.rsplit('/').next().unwrap_or(target);
+        let candidates: Vec<String> = match class {
+            LinkFault::Missing => notes.iter().filter(|n| n.path.rsplit('/').next() == Some(name)).map(|n| n.path.clone()).collect(),
+            _ => vec![],
+        };
+        self.broken_links.push(BrokenLink {
+            source: notes[from].path.clone(), source_authority: notes[from].authority, line: link.line,
+            link: link.written.clone(), target: target.into(),
+            class: if candidates.is_empty() { class } else { LinkFault::FoundElsewhere }, candidates,
+        });
+    }
+
     /// Resolves ordinary Markdown links by path and adds the good ones to each note's links.
-    fn link_paths(&mut self, notes: &mut [Note], links: Vec<(usize, String)>) {
+    fn link_paths(&mut self, notes: &mut [Note], links: &[(usize, Link)]) {
         let known: HashSet<String> = notes.iter().map(|n| n.path.clone()).collect();
-        for (i, link) in links {
-            let from = notes[i].path.clone();
-            match join(&from, &link) {
+        for (i, link) in links.iter().filter(|(_, l)| l.is_path) {
+            let from = notes[*i].path.clone();
+            match join(&from, &link.target) {
                 Some(path) if known.contains(&path) => {
                     let name = path.trim_end_matches(".md").to_string();
-                    if !notes[i].links.contains(&name) {
-                        notes[i].links.push(name);
+                    if !notes[*i].links.contains(&name) {
+                        notes[*i].links.push(name);
                     }
                 }
                 Some(path) if self.root.join(&path).is_file() => {} // in a hidden folder
-                Some(path) => self.problems.push(issue("broken link", &from, format!("no file at {path}"))),
-                None => self.problems.push(issue("broken link", &from, format!("{link} points outside the vault"))),
+                Some(path) => {
+                    self.problems.push(issue("broken link", &from, format!("no file at {path}")));
+                    self.broken(notes, *i, link, &path, LinkFault::Missing);
+                }
+                None => {
+                    self.problems.push(issue("broken link", &from, format!("{} points outside the vault", link.target)));
+                    self.broken(notes, *i, link, &link.target, LinkFault::OutsideVault);
+                }
             }
         }
     }
 
-    fn check_names(&mut self) {
+    fn check_names(&mut self, links: &[(usize, Link)]) {
+        let book = self.book.clone();
         let mut found = vec![];
         let mut ids: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for note in &self.book.notes {
+        for note in &book.notes {
             if note.active() && note.meta.get("id").is_some() {
                 ids.entry(key(&note.id)).or_default().push(&note.path);
             }
-            for link in &note.links {
-                match self.book.find(link)[..] {
-                    [] => found.push(issue("broken link", &note.path, format!("[[{link}]] matches no note"))),
-                    [_] => {}
-                    ref many if many.iter().any(|&i| self.book.notes[i].path.trim_end_matches(".md") == link) => {}
-                    ref many => {
-                        let paths: Vec<_> = many.iter().map(|&i| self.book.notes[i].path.as_str()).collect();
-                        found.push(issue("ambiguous link", &note.path, format!("[[{link}]] matches {}", paths.join(", "))));
-                    }
+        }
+        for (i, link) in links.iter().filter(|(_, l)| !l.is_path) {
+            let (path, name) = (&book.notes[*i].path, &link.target);
+            match book.find(name)[..] {
+                [] => {
+                    found.push(issue("broken link", path, format!("[[{name}]] matches no note")));
+                    self.broken(&book.notes, *i, link, name, LinkFault::NoSuchNote);
+                }
+                [_] => {}
+                ref many if many.iter().any(|&m| book.notes[m].path.trim_end_matches(".md") == name) => {}
+                ref many => {
+                    let paths: Vec<_> = many.iter().map(|&m| book.notes[m].path.as_str()).collect();
+                    found.push(issue("ambiguous link", path, format!("[[{name}]] matches {}", paths.join(", "))));
                 }
             }
         }
@@ -202,20 +269,7 @@ impl Vault {
 
     /// Keyword search over active notes, then one step along the links of each hit.
     pub fn search(&self, query: &str, limit: usize) -> Vec<&Note> {
-        let words = |s: &str| -> HashSet<String> {
-            s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(String::from).collect()
-        };
-        let query = words(query);
-        let mut scored: Vec<(usize, usize)> = vec![];
-        for (i, n) in self.book.notes.iter().enumerate().filter(|(_, n)| n.active()) {
-            let head = words(&[&[n.id.clone(), n.title.clone()][..], &n.aliases, &n.tags].concat().join(" "));
-            let score = 5 * query.intersection(&head).count() + query.intersection(&words(&n.body)).count();
-            if score > 0 {
-                scored.push((score, i));
-            }
-        }
-        scored.sort_by_key(|&(score, i)| (std::cmp::Reverse(score), i));
-        let mut hits: Vec<&Note> = scored.iter().take(limit).map(|&(_, i)| &self.book.notes[i]).collect();
+        let mut hits = self.ranked(query, limit, false);
         for n in hits.clone() {
             for linked in n.links.iter().filter_map(|l| self.book.get(l)) {
                 if hits.len() < limit * 2 && !hits.iter().any(|h| h.path == linked.path) {
@@ -224,6 +278,39 @@ impl Vault {
             }
         }
         hits
+    }
+
+    /// Keyword search over everything, including archived notes and withheld sections. For people
+    /// studying a ruleset's history. Its results must never be offered as rules.
+    pub fn search_history(&self, query: &str, limit: usize) -> Vec<&Note> {
+        self.ranked(query, limit, true)
+    }
+
+    fn ranked(&self, query: &str, limit: usize, history: bool) -> Vec<&Note> {
+        let words = |s: &str| -> HashSet<String> {
+            s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3).map(String::from).collect()
+        };
+        let query = words(query);
+        let mut scored: Vec<(usize, usize)> = vec![];
+        for (i, n) in self.book.notes.iter().enumerate().filter(|(_, n)| history || n.active()) {
+            let head = words(&[&[n.id.clone(), n.title.clone()][..], &n.aliases, &n.tags].concat().join(" "));
+            let mut text = words(&n.body);
+            if history {
+                text.extend(words(&n.withheld));
+            }
+            let score = 5 * query.intersection(&head).count() + query.intersection(&text).count();
+            if score > 0 {
+                scored.push((score, i));
+            }
+        }
+        scored.sort_by_key(|&(score, i)| (std::cmp::Reverse(score), i));
+        scored.iter().take(limit).map(|&(_, i)| &self.book.notes[i]).collect()
+    }
+
+    pub fn authority_counts(&self) -> BTreeMap<Authority, usize> {
+        let mut c = BTreeMap::new();
+        self.book.notes.iter().for_each(|n| *c.entry(n.authority).or_default() += 1);
+        c
     }
 
     pub fn counts(&self) -> Vec<(String, usize)> {
@@ -237,52 +324,94 @@ impl Vault {
     }
 }
 
-/// Returns the note and its relative Markdown links, which need the full file list to resolve.
-fn parse(rel: &str, raw: &str, problems: &mut Vec<Issue>) -> (Note, Vec<String>) {
+/// Combines what the note says about itself with what its repository declares. Neither can raise
+/// the other: the more restrictive one stands.
+fn standing(rel: &str, meta: &Value, classes: &Classifier, problems: &mut Vec<Issue>) -> (Authority, String) {
+    let own = match meta.get("status") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_str().and_then(Authority::from_status).unwrap_or_else(|| {
+            problems.push(issue("unknown status", rel, format!("status {v} is not recognised, so the note is not used")));
+            Authority::Unresolved
+        })),
+    };
+    let replaced = meta.get("superseded_by").filter(|v| !v.is_null()).map(|_| Authority::Superseded);
+    let own = own.max(replaced);
+    let declared = classes.path(rel);
+    if let (Some(Authority::Active), Some((d, basis))) = (own, declared)
+        && d != Authority::Active
+    {
+        problems.push(issue("authority conflict", rel, format!("marked active, but {basis}; treated as {d}")));
+    }
+    match (own, declared) {
+        (Some(o), Some((d, basis))) if d >= o => (d, basis.into()),
+        (None, Some((d, basis))) => (d, basis.into()),
+        (Some(o), _) => (o, "the note's own frontmatter".into()),
+        (None, None) => (Authority::Active, "nothing marks it otherwise".into()),
+    }
+}
+
+fn parse(rel: &str, raw: &str, classes: &Classifier, problems: &mut Vec<Issue>) -> (Note, Vec<Link>) {
     let raw = raw.trim_start_matches('\u{feff}');
     let (mut meta, mut body) = (Value::Null, raw);
+    let mut faulty = false;
     if let Some(m) = FRONT.captures(raw) {
         body = &raw[m.get(0).unwrap().end()..];
         match serde_norway::from_str::<Value>(&m[1]) {
             Ok(v @ (Value::Object(_) | Value::Null)) => meta = v,
-            Ok(_) => problems.push(issue("bad frontmatter", rel, "frontmatter is not a set of keys")),
-            Err(e) => problems.push(issue("bad frontmatter", rel, e.to_string())),
+            Ok(_) => {
+                faulty = true;
+                problems.push(issue("bad frontmatter", rel, "frontmatter is not a set of keys"));
+            }
+            Err(e) => {
+                faulty = true;
+                problems.push(issue("bad frontmatter", rel, e.to_string()));
+            }
         }
     }
     let prose = without_code(body);
-    let mut links: Vec<String> = vec![];
+    let first = raw[..raw.len() - body.len()].matches('\n').count() + 1;
+    let line = |at: usize| first + prose[..at].matches('\n').count();
+    let mut links: Vec<Link> = vec![];
     for m in WIKI.find_iter(&prose) {
         let name = link_name(m.as_str()).trim_end_matches(".md").to_string();
-        if !name.is_empty() && !ATTACHMENT.is_match(&name) && !links.contains(&name) {
-            links.push(name);
+        if !name.is_empty() && !ATTACHMENT.is_match(&name) && !links.iter().any(|l| l.target == name) {
+            links.push(Link { line: line(m.start()), written: m.as_str().into(), target: name, is_path: false });
         }
     }
-    let mut paths = vec![];
+    let names: Vec<String> = links.iter().map(|l| l.target.clone()).collect();
     for m in MARKDOWN.captures_iter(&prose) {
-        let target = m.get(1).or(m.get(2)).map_or("", |t| t.as_str());
+        let whole = m.get(1).or(m.get(2));
+        let target = whole.map_or("", |t| t.as_str());
         if SCHEME.is_match(target) {
             continue;
         }
         let path = percent_decode(target.split('#').next().unwrap_or(""));
-        if path.ends_with(".md") && !paths.contains(&path) {
-            paths.push(path);
+        if path.ends_with(".md") && !links.iter().any(|l| l.is_path && l.target == path) {
+            links.push(Link { line: line(whole.map_or(0, |t| t.start())), written: target.into(), target: path, is_path: true });
         }
     }
     let stem = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".md");
     let field = |k: &str| meta.get(k).and_then(text);
+    let (mut authority, mut basis) = standing(rel, &meta, classes, problems);
+    if faulty && authority == Authority::Active {
+        (authority, basis) = (Authority::Unresolved, "its frontmatter cannot be read, so its status is unknown".into());
+    }
+    let (body, withheld) = classes.sections(rel, body, problems);
     let note = Note {
         id: field("id").unwrap_or_else(|| stem.into()),
         title: field("title").unwrap_or_else(|| stem.into()),
         kind: field("type").unwrap_or_else(|| "note".into()).to_lowercase(),
-        status: field("status").unwrap_or_else(|| "active".into()).to_lowercase(),
+        authority,
+        basis,
         aliases: strings(meta.get("aliases")),
         tags: strings(meta.get("tags")),
-        body: body.trim().into(),
+        body,
+        withheld,
         path: rel.into(),
-        links,
+        links: names,
         meta,
     };
-    (note, paths)
+    (note, links)
 }
 
 #[cfg(test)]

@@ -25,7 +25,8 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
     // Gap text and source, to the turns it came up in and the first action that triggered it.
     let mut gaps: IndexMap<(&str, Origin), (BTreeSet<u32>, &str)> = IndexMap::new();
     let (mut other, mut log) = (vec![], vec![]);
-    let mut ai_errors = 0;
+    let (mut ai_errors, mut refused) = (0, 0);
+    let mut enforced: Vec<[String; 5]> = vec![];
     let mut cover: BTreeMap<&str, BTreeMap<Status, usize>> = BTreeMap::new();
     let mut story = String::new();
 
@@ -61,8 +62,29 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
                     ai_errors += 1;
                     other.push(["AI error".into(), turn.to_string(), detail.clone()]);
                 }
+                Origin::Enforcement => {
+                    refused += 1;
+                    other.push(["refused by engine".into(), turn.to_string(), detail.clone()]);
+                }
                 Origin::MappingOrSetup => other.push(["rule mapping or scenario setup".into(), turn.to_string(), detail.clone()]),
             },
+            Event::Applicability { turn, found } => {
+                let mandatory = found.mandatory.iter().map(|m| format!("{} (\"{}\")", m.rule, m.words)).collect::<Vec<_>>().join(", ");
+                let what = match &found.exemption {
+                    _ if !found.faults.is_empty() => "cannot tell: faulty definitions".into(),
+                    _ if !mandatory.is_empty() => format!("mandatory: {mandatory}"),
+                    Some(x) => format!("exempt: {} (\"{}\")", x.rule, x.words),
+                    None => "no rule and no exemption".into(),
+                };
+                enforced.push([turn.to_string(), what, found.ruled_out.len().to_string(), String::new(), String::new()]);
+            }
+            Event::Enforcement { accepted, basis, .. } => {
+                if let Some(row) = enforced.last_mut() {
+                    let more = if row[4].is_empty() { "" } else { "; then: " };
+                    row[3] = if *accepted { "accepted" } else { "refused" }.into();
+                    row[4] += &format!("{more}{basis}");
+                }
+            }
             Event::Resolution { turn, resolution: r } => {
                 if r.roll.is_some() {
                     rolls += 1;
@@ -117,13 +139,13 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
     if let Some(i) = identity {
         measures.extend([
             ["Seed".into(), i.seed.to_string()], ["GM".into(), i.provider.clone()],
-            ["Vault fingerprint".into(), i.vault.clone()], ["Engine".into(), i.engine.clone()], ["Dice".into(), i.rng.clone()],
+            ["Vault fingerprint".into(), i.vault.clone()], ["Note authority".into(), i.authority.clone()], ["Engine".into(), i.engine.clone()], ["Dice".into(), i.rng.clone()],
         ]);
     }
     measures.extend([
         ["Player turns".into(), actions.to_string()], ["Ending".into(), ending.into()],
         ["Rolls".into(), format!("{rolls} ({wins} succeeded)")], ["Distinct rule gaps in play".into(), distinct.to_string()],
-        ["AI errors".into(), ai_errors.to_string()],
+        ["AI errors".into(), ai_errors.to_string()], ["Refused by engine".into(), refused.to_string()],
         ["AI calls".into(), if calls == 0 { "0".into() } else { format!("{calls} ({} tokens in, {} out)", tokens.0, tokens.1) }],
     ]);
 
@@ -142,6 +164,9 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
     section("Rules to review", "Found by checking the vault, without playing.", table(["Issue", "File", "Detail"], issues(checks)));
     section("Vault problems", "", table(["Issue", "Where", "Detail"], issues(problems)));
     section("Failures that are not rules defects", "", table(["Source", "Turn", "Detail"], other));
+    section("Mechanical enforcement",
+        "What the engine found in each action, on its own, and whether it accepted what followed. The rules ruled out, with reasons, are in events.jsonl.",
+        table(["Turn", "Engine's finding", "Mechanics ruled out", "Outcome", "Basis"], enforced));
     section("Coverage", "How often each rule was evaluated in this run.",
         table(["Rule", "applied", "not applicable", "blocked", "unresolved", "missing", "contradiction", "error"], cover_rows));
     section("Resolution log", "", table(["Turn", "Actor", "Rule", "Dice", "Target", "Modifiers", "Result", "Changes"], log));

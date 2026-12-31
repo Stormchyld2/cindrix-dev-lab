@@ -3,6 +3,7 @@ id: first-aid
 type: mechanic
 tags: [check]
 mechanic:
+  triggers: [patch, bandage, treat, medkit]
   needs_target: true
   resolution: "[[D100 Resolution]]"
   requires:
