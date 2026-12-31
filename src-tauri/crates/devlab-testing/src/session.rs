@@ -115,12 +115,17 @@ impl Scenario {
             player: text(&v["player"]).ok_or("the scenario names no player")?,
             opponents: list("opponents")?,
             opponent_mechanic: text(&v["opponent_mechanic"]).unwrap_or_default(),
-            opponent_params: v["opponent_params"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter_map(|(k, v)| Some((k.clone(), text(v)?)))
-                .collect(),
+            opponent_params: match &v["opponent_params"] {
+                Value::Null => IndexMap::new(),
+                Value::Object(map) => map
+                    .iter()
+                    .map(|(k, v)| {
+                        let v = text(v).ok_or(format!("opponent_params: {k} must be text"))?;
+                        Ok::<_, String>((k.clone(), v))
+                    })
+                    .collect::<Result<_, _>>()?,
+                _ => return Err("opponent_params must be a list of names and values".into()),
+            },
             opponent_when: Formula::parse(
                 &text(&v["opponent_when"]).unwrap_or_else(|| "true".into()),
             )?,
@@ -131,16 +136,17 @@ impl Scenario {
                     .and_then(|n| u32::try_from(n).ok())
                     .ok_or("max_turns must be a whole number")?,
             },
-            end_when: v["end_when"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|e| {
-                    let when = text(&e["when"]).ok_or("an end_when entry has no 'when'")?;
-                    let result = text(&e["result"]).ok_or("an end_when entry has no 'result'")?;
-                    Ok::<_, String>((Formula::parse(&when)?, result))
-                })
-                .collect::<Result<_, _>>()?,
+            end_when: match &v["end_when"] {
+                Value::Null => [].iter(),
+                Value::Array(a) => a.iter(),
+                one => std::slice::from_ref(one).iter(),
+            }
+            .map(|e| {
+                let when = text(&e["when"]).ok_or("an end_when entry has no 'when'")?;
+                let result = text(&e["result"]).ok_or("an end_when entry has no 'result'")?;
+                Ok::<_, String>((Formula::parse(&when)?, result))
+            })
+            .collect::<Result<_, _>>()?,
             script: list("script")?,
         };
         if !s.opponents.is_empty() && s.opponent_mechanic.is_empty() {
@@ -229,7 +235,10 @@ impl<'a> Session<'a> {
                 seed,
                 vault: vault.fingerprint.clone(),
                 authority: vault.authority.clone(),
-                coverage_limits: coverage_limits(&vault.book),
+                coverage_limits: coverage_limits(&engine),
+                revision: vault.revision.clone(),
+                modules: vault.modules.clone(),
+                definitions: engine.definitions(),
                 scenario: scene_id.clone(),
                 provider: provider.name(),
             },
@@ -310,6 +319,15 @@ impl<'a> Session<'a> {
                     n.id, n.kind, n.authority, n.body
                 );
             }
+        }
+        // An optional module's guide may colour the scene. It is not a rule, so it cannot be cited.
+        for n in self.vault.guides() {
+            blocks += &format!(
+                "<guide id=\"{}\" module=\"{}\">\nGuidance only. It supplies no rule.\n{}\n</guide>\n",
+                n.id,
+                n.module.as_deref().unwrap_or_default(),
+                n.body
+            );
         }
         let finding = match (&found.mandatory[..], &found.exemption) {
             ([m, ..], _) => format!("Mandatory mechanic: {}", m.rule),
@@ -616,7 +634,11 @@ impl<'a> Session<'a> {
                 gap,
                 action,
             )?;
-            lines.push(format!("[RULE GAP] {gap}"));
+            lines.push(if unmapped {
+                format!("[NO DEFINITION] {gap}")
+            } else {
+                format!("[RULE GAP] {gap}")
+            });
         }
         if matches!(r.disposition, Disposition::Invalid | Disposition::Error) {
             self.finding(Origin::MappingOrSetup, &r.reason, action)?;

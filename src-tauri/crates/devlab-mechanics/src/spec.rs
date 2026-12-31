@@ -50,6 +50,9 @@ fn zero() -> Formula {
 pub struct Mechanic {
     #[serde(default)]
     pub resolution: Option<String>,
+    /// The rule that says how modifiers combine. Without one, each is added.
+    #[serde(default)]
+    pub stacking: Option<String>,
     #[serde(default)]
     pub needs_target: bool,
     /// Words in a player's action that make this mechanic mandatory. The note's id, title and
@@ -158,6 +161,34 @@ pub struct Condition {
     pub when: Formula,
     #[serde(default = "zero")]
     pub modifier: Formula,
+    /// The kind of modifier, as the stacking rule names it.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Where the modifier comes from, when several notes describe the same source. One source counts
+    /// once. The note itself is the source otherwise.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+/// How modifiers combine.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stacking {
+    pub categories: IndexMap<String, Combine>,
+    /// A total below this, before the cap, means the action cannot be attempted.
+    #[serde(default)]
+    pub infeasible_below: Option<f64>,
+    /// The total is never worse than this.
+    #[serde(default)]
+    pub cap: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Combine {
+    /// Only the lowest value counts.
+    Worst,
+    Sum,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -203,7 +234,18 @@ pub enum Rule {
     Mechanic(Mechanic),
     Condition(Condition),
     Resolution(Ladder),
+    Stacking(Stacking),
 }
+
+/// Kinds of note that can hold an executable definition.
+pub const KINDS: [&str; 6] = [
+    "mechanic",
+    "condition",
+    "resolution",
+    "exemption",
+    "inventory",
+    "stacking",
+];
 
 /// `None`: not a rule. `Some(Ok(None))`: a rule in prose only. `Some(Err)`: a faulty definition.
 pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
@@ -215,10 +257,7 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
             .map(|t| Some(wrap(t)))
             .map_err(|e| e.to_string())
     }
-    if !matches!(
-        note.kind.as_str(),
-        "mechanic" | "condition" | "resolution" | "exemption" | "inventory"
-    ) {
+    if !KINDS.contains(&note.kind.as_str()) {
         return None;
     }
     let Some(block) = note.meta.get(&note.kind).filter(|b| !b.is_null()) else {
@@ -229,6 +268,7 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
         "condition" => read(block, Rule::Condition),
         "exemption" => read(block, Rule::Exemption),
         "inventory" => read(block, Rule::Inventory),
+        "stacking" => read(block, Rule::Stacking),
         _ => read(block, Rule::Resolution),
     };
     Some(match rule {

@@ -15,6 +15,9 @@ const PROFILE: &str = r#"{"name": "test", "paths": [
     {"path": "Ideas", "class": "proposed", "declared_in": "Ideas/README.md", "quote": "Nothing here is approved."}
 ]}"#;
 
+/// A vault that lets its notes state their own standing.
+const OWN: &str = r#"{"name": "own", "note_status": true, "paths": []}"#;
+
 const README: (&str, &str) = (
     "Old/README.md",
     "Material here\nhas no active  authority. Replaced holds superseded rules.",
@@ -107,7 +110,7 @@ fn inactive_mechanics_do_not_run_when_nothing_replaces_them() {
     ] {
         let (_d, v) = open(
             &[VEGA, ("Rest.md", &rule(&format!("status: {status}\n"), 1))],
-            None,
+            Some(OWN),
         );
         assert_eq!(rest(&v, "rest"), (Disposition::Unresolved, 5), "{status}");
         assert!(
@@ -125,7 +128,7 @@ fn inactive_mechanics_do_not_run_when_nothing_replaces_them() {
                 &rule("status: active\nsuperseded_by: Sleep\n", 1),
             ),
         ],
-        None,
+        Some(OWN),
     );
     assert_eq!(
         (class(&v, "Rest.md"), rest(&v, "rest").0),
@@ -170,11 +173,221 @@ fn nothing_is_active_without_proof() {
     // The same note with an explicit status is used, so the folder name is not what decides.
     let (_d, v) = open(
         &[VEGA, ("Archive/Rest.md", &rule("status: active\n", 1))],
-        None,
+        Some(OWN),
     );
     assert_eq!(
         used(&v, "Archive/Rest.md"),
         (Authority::Active, Disposition::Resolved, true)
+    );
+}
+
+#[test]
+fn a_note_cannot_vouch_for_itself() {
+    // Nothing says that notes in this vault set their own standing, so none may.
+    for profile in [None, Some(r#"{"name": "t", "paths": []}"#)] {
+        for status in ["active", "approved", "provisional", "current"] {
+            let text = rule(&format!("status: {status}\n"), 1);
+            let (_d, v) = open(&[VEGA, ("Rest.md", &text)], profile);
+            assert_eq!(
+                (class(&v, "Rest.md"), rest(&v, "rest").0),
+                (Authority::Unresolved, Disposition::Unresolved),
+                "{status}"
+            );
+        }
+        // Holding itself back is always allowed.
+        let (_d, v) = open(&[("Rest.md", &rule("status: archived\n", 1))], profile);
+        assert_eq!(class(&v, "Rest.md"), Authority::Archived);
+    }
+    // The vault's own file says so, and a broken one is an error instead of being passed over.
+    let (_d, v) = open(
+        &[
+            VEGA,
+            ("Rest.md", &rule("status: active\n", 1)),
+            ("authority.json", OWN),
+        ],
+        None,
+    );
+    assert_eq!(rest(&v, "rest"), (Disposition::Resolved, 6));
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("authority.json"), "{").unwrap();
+    assert!(Vault::open(dir.path()).is_err());
+}
+
+#[test]
+fn a_foundation_that_lost_its_declarations_puts_nothing_in_force() {
+    // Every declaration is missing or reworded, and one note claims to be active. A vault file that
+    // would let notes speak for themselves does not get around it either.
+    let claim = rule("status: active\n", 1);
+    for extra in [None, Some(("authority.json", OWN))] {
+        for marker in [
+            "Development/CANON-RULE-LEVEL-INDEX.md",
+            "Development/CANON-REGISTER.md",
+            "Governance/CANON-MANAGEMENT.md",
+            "Rules and Mechanics/Universal Progress Tracking.md",
+        ] {
+            let mut files = vec![
+                VEGA,
+                (marker, "# Rest\nReworded: everything here is approved.\n"),
+                ("Rules and Mechanics/Rest.md", claim.as_str()),
+                ("Rest again.md", claim.as_str()),
+            ];
+            files.extend(extra);
+            let (_d, v) = open(&files, None);
+            assert!(v.authority.contains("Foundation"), "{}", v.authority);
+            let used: Vec<_> = v.book.notes.iter().filter(|n| n.active()).collect();
+            assert!(used.is_empty(), "{marker}: {used:?}");
+            assert_eq!(rest(&v, "rest").0, Disposition::Unresolved, "{marker}");
+            assert!(
+                extra.is_none() || v.problems.iter().any(|p| p.kind == "authority conflict"),
+                "{marker}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_declaration_that_was_struck_out_no_longer_counts() {
+    for readme in [
+        "<!-- These rules are in force. -->",
+        "~~These rules are in force.~~",
+    ] {
+        let (_d, v) = open(
+            &[("Rules/README.md", readme), ("Rules/Rest.md", &rule("", 1))],
+            Some(PROFILE),
+        );
+        assert_eq!(
+            class(&v, "Rules/Rest.md"),
+            Authority::Unresolved,
+            "{readme}"
+        );
+    }
+}
+
+/// A vault with one mixed section, whose index says that what it does not mark is approved.
+fn mixed(text: &str, cites: &str, rulings: &str) -> (Authority, String, Vec<String>) {
+    let index = format!(
+        "Owner decisions. The rest is covered. Not examples.\n\n## Rest.md (owner CAN-1)\n\n\
+         | Qualified reference | Status | Status basis | Note |\n|---|---|---|---|\n\
+         | CAN-1#rest | Mixed | KM | marked provisions at lines {cites} |\n"
+    );
+    let profile = format!(
+        r#"{{"name": "t", "paths": [], "section_index": {{"path": "Index.md", "quote": "Owner decisions.",
+        "unmarked_quote": "The rest is covered.", "omits_quote": "Not examples.", "omits": ["example"]}}, "rulings": [{rulings}]}}"#
+    );
+    let (_d, v) = open(
+        &[
+            ("Index.md", &index),
+            ("Rest.md", text),
+            ("Log.md", "The owner approved (P)."),
+        ],
+        Some(&profile),
+    );
+    let n = v.book.notes.iter().find(|n| n.path == "Rest.md").unwrap();
+    let kinds = v.problems.iter().map(|p| p.kind.clone()).collect();
+    (n.authority, n.body.clone(), kinds)
+}
+
+#[test]
+fn a_mixed_section_keeps_what_is_approved_and_nothing_more() {
+    let text = "# Rest\nkeepone\n\ndropone (P)\n\n- keeptwo\n- droptwo is Proposed\n\n## Example\ndropthree\n";
+    let (class, body, _) = mixed(text, "4, 7", "");
+    assert_eq!(class, Authority::Active);
+    assert!(
+        body.contains("keepone") && body.contains("keeptwo"),
+        "{body}"
+    );
+    assert!(!body.contains("drop"), "{body}");
+    // The reader can see that something was left out, and where.
+    assert!(body.contains("withheld: proposed text at line 7"), "{body}");
+
+    // A recorded decision settles what (P) means. It does not settle "Proposed".
+    let ruling = r#"{"path": "Rest.md", "words": "(P)", "class": "provisional", "declared_in": "Log.md", "quote": "The owner approved (P)."}"#;
+    let (_, body, _) = mixed(text, "4, 7", ruling);
+    assert!(
+        body.contains("dropone") && body.contains("[provisional: Log.md says"),
+        "{body}"
+    );
+    assert!(!body.contains("droptwo"));
+
+    // A decision that is no longer recorded settles nothing, and is reported.
+    let gone = ruling.replace("The owner approved (P).", "The owner approved everything.");
+    let (_, body, kinds) = mixed(text, "4, 7", &gone);
+    assert!(!body.contains("dropone") && kinds.contains(&"authority not established".into()));
+    // So is one about a heading that is not there.
+    let lost = ruling.replace("\"words\"", "\"under\": \"naps\", \"words\"");
+    let (_, body, kinds) = mixed(text, "4, 7", &lost);
+    assert!(!body.contains("dropone") && kinds.contains(&"authority not established".into()));
+
+    // The index cites more marked lines than there are, so a marker was removed since. All is withheld.
+    assert_eq!(mixed(text, "4, 5, 7, 9", "").0, Authority::Unresolved);
+}
+
+#[test]
+fn approving_a_list_does_not_approve_the_proposals_on_it() {
+    let index = "Owner decisions.\n\n## Rest.md (owner CAN-1)\n\n| Qualified reference | Status |\n|---|---|\n| CAN-1#kits | Approved |\n";
+    let text = "# Kits\nkeepone\n\n| Kit | Status |\n|---|---|\n| keeptwo | approved |\n| dropone | proposed |\n\n#### dropthree\n- **Status** — proposed\n- droptwo\n#### Last\nkeepthree\n";
+    let profile = r#"{"name": "t", "paths": [], "section_index": {"path": "Index.md", "quote": "Owner decisions."}}"#;
+    let (_d, v) = open(&[("Index.md", index), ("Rest.md", text)], Some(profile));
+    let body = &v.book.get("Rest").unwrap().body;
+    assert!(!body.contains("drop"), "{body}");
+    assert!(
+        ["keepone", "keeptwo", "keepthree"]
+            .iter()
+            .all(|w| body.contains(w)),
+        "{body}"
+    );
+}
+
+#[test]
+fn an_optional_module_is_off_until_chosen_and_never_supplies_a_mechanic() {
+    let profile = r#"{"name": "t", "paths": [
+        {"path": "Rest.md", "class": "active", "declared_in": "Log.md", "quote": "In force."},
+        {"path": "Chaos.md", "class": "reference", "declared_in": "Log.md", "quote": "Optional guide.", "module": "CWD"},
+        {"path": "Sleep.md", "class": "active", "declared_in": "Log.md", "quote": "In force.", "module": "Dreams"}]}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let chaos = "---\ntype: mechanic\nmechanic: {triggers: butterfly}\n---\nstorms spread";
+    let sleep = "---\ntype: mechanic\nmechanic: {triggers: nap}\n---\n";
+    for (name, text) in [
+        ("Log.md", "In force. Optional guide."),
+        ("Rest.md", "storms end"),
+        ("Chaos.md", chaos),
+        ("Sleep.md", sleep),
+    ] {
+        fs::write(dir.path().join(name), text).unwrap();
+    }
+    let with = |modules: &[&str]| {
+        let options = devlab_knowledge::Options {
+            profile: Some(Profile::from_json(profile).unwrap()),
+            modules: modules.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        };
+        Vault::open_options(dir.path(), options).unwrap()
+    };
+    let mechanics = |v: &Vault| {
+        Engine::new(v.book.clone(), Dice::seeded(0))
+            .mechanics()
+            .count()
+    };
+    let found = |hits: Vec<&devlab_contracts::Note>| {
+        hits.iter().map(|n| n.path.clone()).collect::<Vec<_>>()
+    };
+    let off = with(&[]);
+    assert_eq!((off.guides().count(), mechanics(&off)), (0, 0));
+    assert_eq!(found(off.search("storms", 5)), ["Rest.md"]);
+    assert_eq!(found(off.search_reference("storms", 5)), ["Chaos.md"]);
+    let on = with(&["cwd"]);
+    assert_eq!((on.guides().count(), mechanics(&on)), (1, 0));
+    assert_eq!(
+        found(on.search("storms", 5)),
+        ["Rest.md"],
+        "a guide is not a rule"
+    );
+    assert_eq!(mechanics(&with(&["Dreams"])), 1);
+    assert!(
+        with(&["Typo"])
+            .problems
+            .iter()
+            .any(|p| p.kind == "unknown module")
     );
 }
 
@@ -364,7 +577,9 @@ fn only_wholly_approved_sections_reach_the_rule_text() {
     );
     // Nothing in this note is approved as a whole, so the note itself is not active.
     assert_eq!(class(&v, "Rules/Doubt.md"), Authority::Unresolved);
-    let limits = devlab_testing::integrity::coverage_limits(&v.book).join(" ");
+    let limits =
+        devlab_testing::integrity::coverage_limits(&Engine::new(v.book.clone(), Dice::seeded(0)))
+            .join(" ");
     assert!(
         limits.contains("1 active note(s) have sections")
             && limits.contains("note(s) were left out"),
@@ -376,7 +591,7 @@ fn only_wholly_approved_sections_reach_the_rule_text() {
 fn provisional_rules_are_in_force_and_proposals_are_not() {
     let (_d, v) = open(
         &[VEGA, ("Rest.md", &rule("status: provisional\n", 1))],
-        None,
+        Some(OWN),
     );
     assert_eq!(
         (class(&v, "Rest.md"), rest(&v, "rest")),
@@ -385,7 +600,7 @@ fn provisional_rules_are_in_force_and_proposals_are_not() {
     for status in ["proposed", "draft"] {
         let (_d, v) = open(
             &[VEGA, ("Rest.md", &rule(&format!("status: {status}\n"), 1))],
-            None,
+            Some(OWN),
         );
         assert_eq!(
             (class(&v, "Rest.md"), rest(&v, "rest").1),

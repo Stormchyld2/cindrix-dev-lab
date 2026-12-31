@@ -144,8 +144,8 @@ fn authority_links_and_identify_commands() {
     );
     let classes = text(&["authority", v, "--authority", p]);
     assert!(
-        classes.contains("Old/README.md,1,(whole note),archived,no,")
-            && classes.contains("Rule.md,1,(whole note),active,yes,"),
+        classes.contains("Old/README.md,1,,(whole note),archived,no,")
+            && classes.contains("Rule.md,1,,(whole note),active,yes,"),
         "{classes}"
     );
     assert!(
@@ -165,4 +165,49 @@ fn authority_links_and_identify_commands() {
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn definitions_beside_a_vault_and_reference_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vault, extra) = (dir.path().join("vault"), dir.path().join("extra"));
+    fs::create_dir(&vault).unwrap();
+    fs::create_dir(&extra).unwrap();
+    fs::write(
+        vault.join("Rest.md"),
+        "In force. A night of rest heals 1 point.",
+    )
+    .unwrap();
+    fs::write(vault.join("Card.md"), "A card about rest.").unwrap();
+    fs::write(vault.join("authority.json"), r#"{"name": "v", "paths": [
+        {"path": "Rest.md", "class": "active", "declared_in": "Rest.md", "quote": "In force."},
+        {"path": "Card.md", "class": "reference", "declared_in": "Rest.md", "quote": "In force.", "module": "Cards"}]}"#).unwrap();
+    fs::write(extra.join("Rest Rule.md"), "---\ntype: mechanic\nmechanic: {triggers: rest}\nsource: {path: Rest.md, section: (whole note), quote: A night of rest heals 1 point.}\n---\n").unwrap();
+    let (v, x) = (vault.to_str().unwrap(), extra.to_str().unwrap());
+    let text = |args: &[&str]| String::from_utf8(devlab(args).stdout).unwrap();
+
+    assert!(text(&["check", v, "--with", x]).contains("1 mechanic"));
+    assert!(text(&["identify", v, "I rest", "--with", x]).contains("@extra/Rest Rule.md"));
+    let found = text(&["search", v, "rest"]);
+    let (rules, reference) = found
+        .split_once("Reference material (not rules):")
+        .expect(&found);
+    assert!(
+        rules.contains("Rest.md") && !rules.contains("Card.md"),
+        "{found}"
+    );
+    assert!(
+        reference.contains("in optional module Cards, which is off"),
+        "{found}"
+    );
+    let table = text(&["coverage", v, "--with", x]);
+    assert_eq!(
+        table.lines().collect::<Vec<_>>(),
+        [
+            "path,line,section,authority,definitions",
+            "Rest.md,1,(whole note),active,Rest Rule"
+        ]
+    );
+    // A folder inside the vault would be read twice.
+    assert_eq!(devlab(&["check", v, "--with", v]).status.code(), Some(2));
 }

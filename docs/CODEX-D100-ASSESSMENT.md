@@ -16,7 +16,7 @@ Date: 2026-12-31. Scope: one file, `packages/engines/src/checks.ts`, in `Stormch
 ## Source and dependencies
 | Item | Codex `checks.ts` | Rust engine |
 |---|---|---|
-| Size | 112 lines | General engine; the D100 rules are definitions in `fixtures/foundation-resolution`, not code |
+| Size | 112 lines | General engine; the D100 rules are definitions in `adapters/foundation/mappings`, not code |
 | Language | TypeScript, pure functions | Rust, `unsafe` forbidden |
 | Imports | None. The file stands alone | `devlab-contracts` and the crates in `Cargo.lock` |
 | Package | `@blackbox/engines`, which depends on `@blackbox/rules` as a package | `devlab-mechanics` |
@@ -53,11 +53,11 @@ Both implementations printed one line per case, and the two files were identical
 
 ```sh
 cd src-tauri
-cargo run --locked --example d100_table > /tmp/rust.txt
+cargo run --locked -p devlab-testing --example d100_table -- /path/to/foundation > /tmp/rust.txt
 node --experimental-strip-types ../docs/evidence/compare-codex-d100.mts /path/to/codex > /tmp/codex.txt
 cmp /tmp/rust.txt /tmp/codex.txt
 ```
 
-Run with Node 22.24.0 and Rust 1.100.1. The script loads Codex from a separate checkout. No Codex code is stored here.
+Run with Node 22.24.0 and Rust 1.100.1, and again later on 2026-12-31 with the rules read through Foundation d369437: 13,764 lines, identical. The script loads Codex from a separate checkout. No Codex code is stored here.
 
 **What the agreement shows:** two separately written versions read the target, ladder and band rules the same way. It does not show that either is complete, and it says nothing about rules outside this table. Foundation is the authority; the tests in `foundation_resolution.rs` and `foundation_procedures.rs` compare against it directly.

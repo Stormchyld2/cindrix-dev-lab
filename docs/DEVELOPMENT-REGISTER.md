@@ -6,8 +6,8 @@ Owner agreement 2026-12-26: overall product scope and feature catalogue directio
 |---|---|---|
 | DL-00 | Donor assessment and architecture | Outstanding. One file is assessed: Codex `checks.ts` ([assessment](CODEX-D100-ASSESSMENT.md)) |
 | DL-01 | Workspace, vault indexing and knowledge engine | Partly implemented, headless, in review. No workspace |
-| DL-02 | Rules integrity and mechanical engine | Partly implemented, headless, in review. No Foundation mappings |
-| DL-03 | Probability, simulation and regression | Planned |
+| DL-02 | Rules integrity and mechanical engine | Partly implemented, headless, in review. First Foundation mappings: 12 of 1,881 sections in force |
+| DL-03 | Probability, simulation and regression | Planned. Assessed on 2026-12-31 ([assessment](PROBABILITY-AND-WORKLOAD-ASSESSMENT.md)); only a measuring example exists |
 | DL-04 | AI integration and interactive solo playtesting | Partly implemented, headless, in review. Never run with a real model |
 | DL-05 | Automated playtesting and consolidated reporting | Planned. A single-run report exists; no automated playtesting |
 | DL-06 | Native Windows validation and acceptance | Planned. The headless tests run on a hosted Windows runner; no desktop build, packaging or acceptance |
@@ -41,9 +41,9 @@ Components are those in CORE-AND-PLUGIN-ARCHITECTURE.md, sections 1 and 9.
 | Application shell | Proposed | Nothing. The `devlab` command is a developer tool, not the shell | Tauri host, Svelte interface, navigation, themes, workspaces |
 | AI Gamemaster | Partial | Turn loop, ruling validation, one retry, rule-gap findings, narration step, terminal play | Any run with a real model, NPC dialogue and behaviour, memory beyond four recent turns, campaigns |
 | Game simulator | Proposed | Nothing. Scenario opponents repeat one fixed mechanic, which is not a simulator | AI players, procedural players, batches, hybrid mode |
-| Mechanical engine | Partial | Seeded dice, formula language, outcome ladders, prerequisites, costs, conditions, effects, all-or-nothing state changes | Initiative, durations, random tables, retries, pushes, combined skills, advancement; caps on engine-applied conditions; every Foundation mapping. Opposed checks, one penalty cap and progress tracking can be written as definitions and exist only as test data |
+| Mechanical engine | Partial | Seeded dice, formula language, outcome ladders, prerequisites, costs, conditions, effects, all-or-nothing state changes; penalty categories, caps and feasibility limits; one count per modifier source; the sentence behind every definition that comes from a mapping | Initiative, durations, random tables, retries, pushes, combined skills, sensory access, advancement, triggered or scheduled events (RE-25); all Foundation mappings except the six `Resolution.md` procedures |
 | Mechanical enforcement | Partial | The engine identifies mandatory mechanics from the player's words, refuses GM rulings that disagree, requires a written exemption for "no rule needed", stops on missing definitions, negation and ambiguity, puts every action in one of eight result classes, and states the limits of its coverage in every report | Inventory built automatically from source text (today it is written by hand), triggered follow-ups, modules and precedence, checks on parameters (RE-03), understanding of wording that no trigger lists (RE-12), more than one mechanic per action (RE-15) |
-| Knowledge engine | Partial | Markdown index, frontmatter, links, keyword search, fingerprint, broken-link inventory, authority classification of notes and sections that withholds whatever is not shown to be in force, with the reason for each | JSON and YAML files, backlinks, refresh, game profiles, separation of passages inside a mixed section (RE-17) |
+| Knowledge engine | Partial | Markdown index, frontmatter, links, keyword search, fingerprint and Git commit, broken-link inventory; authority of notes, sections and passages, withheld unless shown to be in force, with the reason; separate search results for reference material; optional guides that are off until chosen; definitions kept outside the vault and checked against the text they quote | JSON and YAML files, backlinks, refresh, game profiles, and the 89 passages that nothing settles (RE-17) |
 | Procedural engine | Proposed | Nothing | Weighted tables, oracles, behaviour profiles, utility scoring |
 | LLM provider interface | Partial | Provider trait, local chat-API adapter | Lorekeeper, prompt budgeting, cancellation, roles, diagnostics |
 | State management | Partial | In-memory sheets for one session | Saved sessions, checkpoints, campaigns, world state |
@@ -53,29 +53,33 @@ Components are those in CORE-AND-PLUGIN-ARCHITECTURE.md, sections 1 and 9.
 | Local storage | Partial | Run folders, append-only events, atomic report write, refusal to write inside a vault | Workspaces, recovery, schemas, migrations |
 
 ### Features touched
-Of the 135 features in FEATURE-CATALOGUE.md, 38 have some code behind them and 97 have none. Only the 4 marked Implemented do what their catalogue line says, and only headlessly. This is a status record, not a change to any feature definition.
+Of the 135 features in FEATURE-CATALOGUE.md, 42 have some code behind them and 93 have none. Only the 4 marked Implemented do what their catalogue line says, and only headlessly. This is a status record, not a change to any feature definition.
 
 | Feature | Status | Evidence or gap |
 |---|---|---|
 | DL-F02 | Partial | Opens a folder by path; no loading interface |
-| DL-F07 | Partial | Vault fingerprint only; no commit (RE-09) |
+| DL-F04 | Partial | An optional module can be switched on for a run (`--module`). No profiles, configuration levels or dependencies between modules |
+| DL-F07 | Partial | The vault fingerprint and Git commit are in every report (RE-09). No comparison between versions |
 | DL-F08 | Partial | No code writes to a vault and run folders inside one are refused; no permission layer yet |
 | DL-F09 | Implemented | Finds notes in any folder; skips hidden folders |
 | DL-F10 | Partial | Markdown with YAML frontmatter; JSON and YAML files are not read |
-| DL-F11 | Partial | Keyword search used by the GM loop and the `search` command; no interface |
+| DL-F11 | Partial | Keyword search used by the GM loop and the `search` command, which lists rules first and reference material apart; no interface |
 | DL-F12 | Partial | Wikilinks and Markdown links; no backlinks |
 | DL-F14 | Partial | Uses a frontmatter `id`; falls back to the filename, which is not stable |
-| DL-F16 | Partial | Active, provisional, reference, proposed, unresolved, archived and superseded, for notes and sections, with the reason (`authority` command). Mixed sections are withheld whole (RE-17) |
+| DL-F16 | Partial | Active, provisional, reference, proposed, unresolved, archived and superseded, for notes, sections and passages, with lines and the reason (`authority` command). 89 passages stay unresolved (RE-17) |
 | DL-F18 | Partial | Keyword match plus one link step; no budget (RE-08) |
-| DL-F19 | Partial | Cites note IDs that were actually supplied; no passage or line |
+| DL-F19 | Partial | Mapped definitions cite file, line, section and sentence. The GM cites note IDs that were actually supplied. A definition inside a vault cites its own note only |
 | DL-F20 | Partial | Broken links with line and class (`links` command), ambiguous links, missing dependencies; not heading anchors, tables or entities in prose |
 | DL-F22 | Partial | Two active notes with one name, and a note that claims to be active in an archived place; not conflicting text |
 | DL-F23 | Partial | Missing dependencies and undefined outcomes in executable rules, and inventory entries with no definition |
+| DL-F24 | Partial | Circular dependencies between executable definitions; not between rules in prose |
+| DL-F25 | Partial | Two mechanics that share a trigger word, and one modifier source with two values; not overlapping prose |
+| DL-F28 | Partial | Gaps, overlaps and unreachable results in an outcome ladder with a single die; not tables in Markdown |
 | DL-F32 | Partial | Any number of any-sided dice, keep highest or lowest; no custom faces or exploding dice |
 | DL-F33 | Implemented | Arithmetic, comparison, logic, floor, ceil, min, max, dice; size and depth limits |
-| DL-F34 | Partial | Each condition once; a cap can be written into one mechanic, but conditions the engine applies have no categories (RE-05) |
+| DL-F34 | Partial | Each source counts once; highest-only or summed categories, a cap and a feasibility limit (RE-05). Only the Quick Start, Casual and Standard penalty rule is mapped |
 | DL-F41 | Implemented | ChaCha8 with a pinned known-answer test |
-| DL-F43 | Partial | Dice, target, modifiers, coverage and changes; not every formula step |
+| DL-F43 | Partial | Dice, target, modifiers used and dropped with the reason, coverage, changes and quoted sources; not every formula step |
 | DL-F54 | Partial | Scenario notes written by hand; no builder |
 | DL-F67 | Partial | Works with scripted decisions and a stand-in server; no real model tried |
 | DL-F68 | Partial | Stops on missing rules, unverifiable rulings, negated or ambiguous actions and actions that need more than one mechanic; see RE-03 and RE-12 |
@@ -99,75 +103,80 @@ Of the 135 features in FEATURE-CATALOGUE.md, 38 have some code behind them and 9
 ### Foundation coverage
 | Measure | Count | Basis |
 |---|---|---|
-| Foundation notes indexed | 699 | `devlab check` at 28c08fc |
-| Foundation notes with an executable definition | 0 | No note has a `mechanic`, `resolution` or `condition` block |
-| Mechanical Index subsystems with an executable mapping | 0 of 68 | `Development/MECHANICAL-INDEX.md`, rows MI-001 onward |
+| Foundation notes indexed | 699 | `devlab check` at d369437 |
+| Foundation notes with a definition of their own | 0 | Definitions live in `adapters/foundation/mappings` and quote the Foundation |
+| Sections in force quoted by a runnable definition | 12 of 1,881 | `devlab coverage`; 11 in `Resolution.md` and one in `Universal Progress Tracking.md`. One of the 12 is quoted only by the inventory, which lists rules and runs none |
+| Mechanical Index subsystems fully mapped | 0 of 68 | `Development/MECHANICAL-INDEX.md`, rows MI-001 onward |
 | Foundation rules reproduced in the synthetic vault | 3 | From `Resolution.md`: target and clamp (part of R01), difficulty ladder (R03), outcome bands (R06) |
-| `Resolution.md` procedures transcribed in `fixtures/foundation-resolution` | 6 of 10 listed | Character check with assistance, competency and penalty cap; extended task; assured routine work; opposed check; chance roll; circumstance roll |
+| `Resolution.md` procedures with a definition | 6 of 10 listed | Character check with assistance, competency and stacked penalties; extended task; assured routine work; opposed check; chance roll; circumstance roll |
 | `Resolution.md` procedures listed with no definition | 4 | Retry, pushed check, combined skills, sensory access (OD-32) |
 
-All of these were copied by hand into test vaults. The engine did not load them from Foundation, and the owner has not approved them as a rule source. The list of ten was also made by hand. No claim of Foundation compatibility is made.
+The engine now opens the real Foundation and runs these six procedures on it. Someone still wrote each definition by hand, and the list of ten was made by hand. A quoted sentence proves that the text is there and in force. It does not prove that the definition reads it correctly. The owner has not approved the definitions. No claim of Foundation compatibility is made.
 
-### Source authority of Foundation 28c08fc
-From `devlab check` and `devlab authority`. The classes come from sentences in Foundation's own files and from `Development/CANON-RULE-LEVEL-INDEX.md`; `adapters/foundation/authority.json` holds each quoted sentence and the file it is in. The full list of 699 notes and 2,141 sections, each with its class, whether it is used and why, is [foundation-28c08fc-authority.csv](evidence/foundation-28c08fc-authority.csv).
+### Source authority of Foundation d369437
+From `devlab authority`; the full list, with lines and the reason for each entry, is [foundation-d369437-authority.csv](evidence/foundation-d369437-authority.csv). The [list for 28c08fc](evidence/foundation-28c08fc-authority.csv) and its tables, in commit 8df3d44, are kept as history.
 
-| Class of note | Notes | Used as rules | Meaning |
+| Class of note | Notes | Used as rules | Change since 8df3d44 |
 |---|---|---|---|
-| Active | 65 | Section by section, below | Listed in the rule-level index |
-| Reference | 328 | No | Current, but the repository says it owns no rules: registers, governance, templates, validation, derived player and publication text, five research files |
-| Proposed | 1 | No | "Nothing here is approved." |
-| Unresolved | 95 | No | Nothing that the profile knows of shows they are in force: character sheets and guides, GM tools and toolkit files, worldbuilding, adventure and art placeholders, README files, and `Chaos-Inspired World Dynamics.md`. They counted as active before this change |
-| Archived | 168 | No | "Archived material has no active authority." |
-| Superseded | 42 | No | In `Archive/Superseded Material` |
-| Total | 699 | | Archived and superseded together are the 210 notes under `Archive/` |
+| Active | 65 | Passage by passage, below | None |
+| Reference | 423 | No. Searchable under its own heading | +95: every note that was unresolved |
+| Proposed | 1 | No | None |
+| Unresolved | 0 | No | -95 |
+| Archived | 168 | No | None |
+| Superseded | 42 | No | None |
 
-| Section of an active note | Sections | Used as rules | Why |
+| Passage of an active note | Passages | Lines | Used as rules |
 |---|---|---|---|
-| Approved | 1,598 | Yes | The index says Approved |
-| Provisional | 35 | Yes, marked as provisional | In force while its values are calibrated. Foundation keeps this apart from proposals (TM-009) |
-| Mixed | 294 | No | Contains passages of another status that cannot be cut out reliably (RE-17) |
-| Not in the index | 157 | No | The index lists operative sections down to level 3. Most of these are examples, acceptance records and judgment-call registers, which it leaves out on purpose |
-| Proposed | 37 | No | Not approved. One is also marked non-normative |
-| Approved as a record or example | 19 | No | The index marks them "non-normative; approves nothing" |
-| Superseded | 1 | No | |
-| Total | 2,141 | 1,633 used, 508 withheld | 62 of the 65 active notes have at least one withheld section |
+| Active | 1,995 | 20,639 | Yes |
+| Provisional | 211 | 1,123 | Yes, labelled |
+| Proposed | 139 | 2,759 | No |
+| Reference | 124 | 1,155 | No |
+| Unresolved | 89 | 1,417 | No |
+| Superseded | 16 | 36 | No |
 
-The index has 1,985 rows, and one, `CAN-021#6-open-decisions`, has no matching heading. The other 1,984 and the 157 unlisted sections make 2,141. The index describes itself as "self-verification output; not independent verification and not owner acceptance", so these classes are only as good as it is.
+The index and the decision records come from Foundation. The index calls itself "self-verification output; not independent verification and not owner acceptance", so these classes are only as good as those records and this project's reading of them.
 
 ### Tests by origin of the expected values
 | Origin | Tests | Where |
 |---|---|---|
-| Transcribed from Foundation `Resolution.md` | 15 | `foundation_resolution.rs` (4), `foundation_procedures.rs` (10), the ladder test in `rules.rs` (1) |
+| Printed in, or following from, Foundation `Resolution.md` | 16 | `foundation_resolution.rs` (4), `foundation_procedures.rs` (10), the ladder test in `rules.rs` (1), penalty stacking in `mappings.rs` (1) |
 | Recorded from the Python prototype | 2 | `parity.rs` |
-| Owner's enforcement and authority requirements, and the Atlas review | 33 | `enforcement.rs` (20), `authority.rs` (13) |
-| Worked by hand from the synthetic rules, or from this engine's own design | 39 | The other 13 in `rules.rs`, 2 fixture guards in `foundation_procedures.rs`, 5 in `cli.rs`, and 19 unit tests inside the crates |
-| Total | 89 | |
+| Owner's enforcement and authority requirements, and the Atlas review | 43 | `enforcement.rs` (20), `authority.rs` (19), the other 4 in `mappings.rs` |
+| Worked by hand from the synthetic rules, or from this engine's own design | 50 | The other 18 in `rules.rs`, 2 fixture guards in `foundation_procedures.rs`, 6 in `cli.rs`, and 24 unit tests inside the crates |
+| Total | 111 | |
 
 Only the first row is evidence about Foundation, and only for the procedures it names.
 
 ### Open deficiencies
-RE-01 to RE-11 were found by reading and probing the code on 2026-12-30. RE-12 to RE-16 were found while correcting RE-01 and RE-02 on 2026-12-31. RE-17 and RE-18 were found while answering the Atlas review the same day. Earlier wordings of a changed row are in commits 99b9513 and 91d18a5. "Corrected" means changed and tested by the implementer. It does not mean verified by a reviewer or accepted by the owner.
+RE-01 to RE-11 were found by reading and probing the code on 2026-12-30. RE-12 to RE-16 were found while correcting RE-01 and RE-02 on 2026-12-31. RE-17 and RE-18 were found while answering the Atlas review the same day, and RE-19 to RE-25 in the development package after it. Earlier wordings of a changed row are in commits 99b9513, 91d18a5 and 8df3d44. "Corrected" means changed and tested by the implementer. It does not mean verified by a reviewer or accepted by the owner.
 
 | ID | Status | Deficiency | Effect or what remains |
 |---|---|---|---|
 | RE-01 | Corrected 2026-12-31. Atlas confirmed it within its scope and asked for more, now added | A GM ruling of "no rule needed" was accepted without any check | The engine needs a written exemption and refuses the ruling otherwise. Negated, ambiguous and unrecognised actions cannot pass either. What remains is in RE-03, RE-12 and RE-13 |
 | RE-02 | Corrected 2026-12-31 in two steps, awaiting review | Authority was read only from a `status` field, which no Foundation note has. The first correction still let any note or folder that nothing classified count as active | Nothing is used unless the repository shows that it is in force. An archived note is not active, executable or in ordinary search, and neither is an unclassified one. What remains is in RE-16 and RE-17 |
 | RE-03 | Open, narrowed | The GM model picks the target and parameters, including difficulty. It no longer picks the mechanic | The engine checks that a choice is legal, not that it is right. A model can still make an action easier or harder |
-| RE-04 | Open, narrowed | An inventory note can now list rules that must exist, and a missing one is reported and stops play. Inventories are written by hand | A rule that nobody lists is still invisible. No inventory exists for Foundation beyond the ten `Resolution.md` procedures in the test vault |
-| RE-05 | Open, narrowed | Modifiers from `condition` notes are one plain sum with no categories | The Foundation cap of -30 and its feasibility test can be written into a mechanic that reads the penalties from the sheet, and are tested that way. They cannot be applied to conditions the engine finds by itself. The earlier statement that the cap cannot be expressed was too broad |
-| RE-06 | Open | A scenario `end_when` written as a single item instead of a list is ignored without an error | A scenario can run past its intended end. `opponent_params` values that are not text, numbers or true/false are also dropped |
+| RE-04 | Open, narrowed | An inventory note can list rules that must exist, and `devlab coverage` now lists every section in force with the definitions that quote it. Inventories are written by hand | 1,869 sections in force have no definition. They are listed, not analysed: some state principles and need none |
+| RE-05 | Corrected 2026-12-31, awaiting review | Modifiers from `condition` notes were one plain sum with no owner or category | Each source counts once. A `stacking` note sets highest-only or summed categories, a cap and a feasibility limit. Two values for one source, or a category that nothing defines, stop the action before the roll. Dropped modifiers are shown with the reason. Only the Quick Start, Casual and Standard rule is mapped; Advanced and Simulation are not |
+| RE-06 | Corrected 2026-12-31, awaiting review | A scenario `end_when` written as a single item was ignored, and unusable `opponent_params` were dropped | A single item works, and an unusable value is an error |
 | RE-07 | Open | Narration is not compared with the resolved result | A model can describe something that did not happen. The recorded result still stands |
 | RE-08 | Open | Prompt size is not budgeted | A large ruleset may not fit a 4,096-token context |
-| RE-09 | Open | Run records hold the vault fingerprint but not the Git commit, and the fingerprint covers Markdown files only | A result cannot be tied to a commit from its record alone |
+| RE-09 | Corrected 2026-12-31 for Markdown, awaiting review | Run records held the vault fingerprint but not the Git commit | The commit, the fingerprint, the modules in use and a digest of each definition are recorded. The fingerprint covers what was read, committed or not. JSON and YAML files are not read, so they are not covered |
 | RE-10 | Corrected 2026-12-31, awaiting review | There was no CI workflow, and the code was not formatted to `cargo fmt` defaults | `.github/workflows/ci.yml` checks formatting, Clippy with warnings as errors, and builds and tests on Linux and native Windows. It has no branch protection behind it, so a failing check does not block a merge. That setting is the owner's |
 | RE-11 | Corrected 2026-12-31, awaiting review | The minimum Rust version, 1.88, was declared but untested | The full test suite passes on 1.88.0, locally and in CI. The declaration did not need changing |
 | RE-12 | Open, narrowed | Mechanics are identified by matching listed words, not by understanding. Regular endings and 30 irregular verbs are handled. Negated, conditional and questioning wording, likely misspellings and other people's actions are detected and stop the action. Synonyms are recognised only if a rule lists them | An unlisted synonym makes the action unresolved, never clear. A second act is noticed only when punctuation or a joining word separates it, so "I shoot the drone using poison" says nothing about the poison. The lists of negating and hedging words are fixed and English, and can stop a harmless action |
 | RE-13 | Open | Scenario opponents and the `resolve` command name their mechanic directly, so nothing identifies or judges it | No AI is involved in either. An opponent still repeats one mechanic whether or not it suits the moment |
-| RE-14 | Corrected 2026-12-31, awaiting review | Foundation sections marked Mixed (294) stayed in rule text, and provisional ones (35) were not marked | Mixed, proposed, superseded, unlisted and non-normative sections are withheld from execution, ordinary search and the GM prompt. Provisional ones stay, because they are in force, and are labelled. The cost is RE-17 |
+| RE-14 | Corrected 2026-12-31, awaiting review. It was incomplete at 8df3d44: see RE-19 | Foundation sections marked Mixed (294) stayed in rule text, and provisional ones (35) were not marked | Nothing but active and provisional passages reaches execution, ordinary search or the GM prompt, and provisional ones are labelled |
 | RE-15 | Open | An action that calls for two mechanics is refused with a request to split it | Combined actions that the rules allow in one turn cannot be played as one |
-| RE-16 | Open, narrowed | The Foundation profile lists its folders and sentences by hand | It now fails safe: a reworded sentence, a new folder or an uncovered file is withheld and reported. The cost is upkeep, and 95 notes are withheld until someone with authority classifies them |
-| RE-17 | Open | A mixed section is withheld whole, including its approved text. The index gives line numbers for the marked passages, but at 56 of the 363 cited lines there is no such marker, and it does not say where a passage ends | 294 sections that are partly approved cannot be used. The opening section of `Resolution.md` is one. Releasing them needs passage-level status from Foundation's owner |
-| RE-18 | Open | A definition in a note with any withheld section is refused, and a refused or faulty mechanic stops every action in the vault | Safe but blunt. One unclear section can stop all play until it is settled. No Foundation note has a definition today, so nothing is affected yet |
+| RE-16 | Open, narrowed | The Foundation profile is written by hand: 34 path rules and 122 passage rulings, each tied to a sentence in Foundation | It fails safe. A reworded sentence, a new folder, or a heading that a ruling can no longer find is withheld and reported. The cost is upkeep at each Foundation revision. The 95 withheld notes are settled |
+| RE-17 | Open, narrowed | Mixed sections are now split into passages. 258 of the 294 are fully settled. 36 are still withheld, 32 of them whole, and so are 52 sections that the index does not list | 89 passages, 1,417 lines. Most are containers, registers and open-item lists. The ones that need an owner decision are in the log entry for this package |
+| RE-18 | Open, narrowed | A definition written inside a note that has any withheld passage is refused. Mapped definitions avoid this, because they rest only on the passages they quote. A faulty mechanic still stops every action in the vault | Safe but blunt |
+| RE-19 | Corrected 2026-12-31, awaiting review | **Proposals counted as rules in force at 8df3d44.** The index calls some sections Approved although records inside them say "Status — proposed". 1,833 proposed and 47 unresolved lines in 4 sections were used as rules: two lists in `Crafting.md`, and one section each in `Inventory Rules.md` and `Optional Rules.md` | A record or table row that states its own lower status is withheld whatever its section says. A record that states its status in some other wording could still be missed |
+| RE-20 | Corrected 2026-12-31, awaiting review | If every declaration in Foundation was missing or changed, no profile was chosen, and a note could then make itself a rule with `status: active` | The profile is chosen by the repository's own file paths, so lost declarations withdraw authority. In any vault, notes may state their own standing only if the vault root holds an `authority.json` that says so. A repository renamed so far that none of 7 known paths remain is treated as an unknown vault, where nothing is in force |
+| RE-21 | Corrected 2026-12-31, awaiting review | `expects` was checked one level deep, so a rule could run although something its own dependency needed was missing | Checked all the way down. Circular dependencies are reported |
+| RE-22 | Open | The definitions in `adapters/foundation/mappings` are this project's reading of Foundation. The quote check cannot tell a right reading from a wrong one | The numbers printed in `Resolution.md` are tested. The rest needs human review |
+| RE-23 | Open | CI runs the mapping tests against a stand-in built from the quoted sentences, because Foundation's text must not be copied here and CI has no access to it | The run against the real Foundation is done by hand with `FOUNDATION_VAULT`. A change in Foundation is noticed only when someone runs it |
+| RE-24 | Open | Reference material is recognised by note, and guides are shown to the GM as guidance. Nothing stops a model from treating guidance as a rule in its narration | The engine still decides every result. It is RE-07 in another form |
+| RE-25 | Open | The engine has no clock, scheduled event or triggered follow-up | Cascading consequences and World Simulation (F24) cannot be run. The proposal is in the [assessment](PROBABILITY-AND-WORKLOAD-ASSESSMENT.md) |
 
 ## Earlier proposed roadmap (superseded by seven packages; retained for traceability)
 DL-00 Internal and external donor assessment
@@ -410,3 +419,86 @@ Kept in the AMF seven-question form. It has not been added to the AMF repository
 - Decide whether any of the 95 unclassified Foundation notes should supply rules. The GM reference files G-01 to G-09 and `Chaos-Inspired World Dynamics.md` are the likeliest. They need a declaration in Foundation or an owner-approved entry in the profile.
 - Decide whether to require the CI checks before a merge. That is a repository setting and was not changed.
 - Still open from before: the Codex decision, where executable rules live, whether to fix RE-06, and repair of Foundation's archived links.
+
+### 2026-12-31: Foundation reconciled, engine deficiencies, two assessments
+- **Request.** The owner asked for ten things on the open pull request, starting at 8df3d44: reconcile the mixed sections and withheld notes; classify G-01 to G-09 and Chaos-Inspired World Dynamics; close any authority fallback; move to the current Foundation; address the remaining engine deficiencies; assess probability, feedback, cascades, tables and paper workload; assess Dev Lab as a Codex workspace; keep the approved architecture; run everything and record it. The pull request stays open and unmerged. Foundation, Codex, AMF and repository settings are unchanged.
+- **Sources consulted.** This repository's `docs/`; AMF efc82b5; Foundation d369437 (CF-315), chiefly the rule-level index, the decision, change and terminology registers, and the marked passages of the active notes; Codex e0d2c47.
+
+#### 1. Mixed sections and withheld notes (RE-17, RE-19)
+- **Method.** The index marks a section Mixed and cites the lines of its marked passages, and says "the rest of the section is covered by the package". Unmarked text in such a section is therefore approved. A marked passage gets the class that a recorded decision gives it. TM-009 says a `(P)` alone settles nothing, so a `(P)` with no decision found stays unresolved.
+- **Rulings.** 122 entries in `adapters/foundation/authority.json` name the section, the class and the sentence in Foundation that decides it. If the sentence or the heading goes, the ruling lapses, the text is withheld and the loss is reported.
+- **Extent of a marker.** Where a marked line introduces a list or table, or speaks of what is above or below it, the engine does not guess how far it reaches. The text around it is withheld.
+- **Result.** 258 of the 294 sections are settled in full. In most, the approved text is used and the rest is not. 36 are withheld, 32 of them whole.
+- **Withheld notes.** All 95 are reference: each is covered by a sentence in Foundation that says it is derived, a template, a record or not a rule. None became a rule.
+- **RE-19, found on the way.** At 8df3d44 the engine used 1,833 lines of proposals as rules in force. The index says Approved for the section, and the records inside it say proposed. The [correction record](#correction-record-proposals-used-as-rules) is below.
+
+#### 2. G-01 to G-09
+Classed as reference on the strength of their own README: "GM-facing condensed references (G-01 to G-09) derived from". `devlab search` lists them after the rules, under "Reference material (not rules)". They cannot supply a definition, a quote for one, or a mechanic.
+
+#### 3. Chaos-Inspired World Dynamics (CF-312)
+Recognised as an approved optional guide and off by default, from the decision register: "CWD keeps its module designation v1.1, optional and disabled by default." `--module CWD` shows its text to the GM as guidance and records that in the report. It adds no mechanic, modifier, roll or record, and a definition that tries to rest on it is refused.
+
+#### 4. Authority fallback (RE-20)
+- **Cause.** The profile was chosen by finding one of its sentences. With all of them gone, no profile applied, and the rule for ordinary vaults let each note declare itself active.
+- **Now.** Known file paths choose the profile, and lost sentences then withdraw authority. Separately, a note in any vault can restrict itself but cannot make itself a rule, unless the vault root opts in. The two sample vaults opt in with an `authority.json`.
+- **Tested.** Every declaration removed, each one changed, struck out or commented out, the profile path renamed, and a vault that brings its own `authority.json` into Foundation. Nothing gained authority in any case.
+
+#### 5. Foundation d369437 and CF-315
+CF-315 changes 11 files: seven displayed averages in `Combat.md`, wording on who owns network repair, and registers. No class changed and no mapped rule was touched. The broken-link inventory is byte for byte the same 197 links as at 28c08fc, so it is not stored twice. Expected values in tests say 28c08fc because that is where they were transcribed; the same tests pass on d369437.
+
+#### 6. Engine
+| Area | Change |
+|---|---|
+| Source provenance | Mappings quote file, section and sentence. The engine finds each quote inside one passage in force and records its line, class and text. A missing, changed or withheld quote switches the definition off. Every result and report lists the sources of the rules it used |
+| Rule coverage | `devlab coverage` lists all 1,881 sections in force and the definitions that quote each. Reports list rules the run never evaluated |
+| Modifier ownership | RE-05 above |
+| Collision detection | Shared trigger words, one source with two values, two stacking rules for one mechanic, circular dependencies, and gaps, overlaps or unreachable results in a ladder |
+| Executable definitions | The six `Resolution.md` procedures now run on the real Foundation, with a new stacked-penalty rule. Four are listed with no definition: retry, pushed check, combined skills and sensory access |
+| Smaller | RE-06, RE-09, RE-21. A total of "-0" is now "0" |
+
+**A design choice made here.** Definitions live in `adapters/foundation/mappings`, as BUILD-STRUCTURE.md proposes, because Foundation must not be changed. They are still Markdown with frontmatter, not the JSON files that document names. The owner can still choose otherwise.
+
+**Public text.** This repository does not hold Foundation passages. It holds short quoted sentences in the profile and the mappings, and section titles in the evidence files. Anyone who can read this repository can read those.
+
+#### 7. Assessments
+[Probability, feedback, cascades, tables and paper workload](PROBABILITY-AND-WORKLOAD-ASSESSMENT.md) and [Dev Lab as a Codex workspace](CODEX-WORKSPACE-ASSESSMENT.md). Both are proposals. The only new code is `examples/probability.rs`, which produces the measurements. The Codex test build was made in a temporary folder and nothing from it is kept.
+
+#### 8. Verification
+| Check | Result |
+|---|---|
+| `cargo fmt --check`; Clippy on all targets with warnings as errors | Clean |
+| Full suite, Rust 1.100.1, Linux | 111 of 111 passed |
+| Full suite, Rust 1.88.0, Linux | 111 of 111 passed |
+| Foundation procedures and mappings on the real Foundation d369437 | 17 of 17 passed |
+| Codex comparison, rules now read through the real Foundation | 13,764 lines, identical |
+| Scripted demo, seed 5 | Same rolls, state and ending as before |
+| CI | Listed on the pull request for the head commit |
+
+- **Count.** 89 before, 22 more. No test was skipped or removed. The expected numbers of the earlier Foundation, parity and enforcement tests are unchanged. Some earlier authority tests were rewritten because the required behaviour changed: a vault must opt in before its notes can state their own standing, and mixed sections are split instead of withheld whole.
+- **Not verified.** No independent review, no real AI model, no Windows desktop, no human play. All rulings on Foundation passages are this project's reading.
+
+#### Correction record: proposals used as rules
+Kept in the AMF seven-question form. It has not been added to the AMF repository, which is outside this task.
+
+1. **What happened?** At 8df3d44 the engine treated 1,833 lines of proposed records in `Crafting.md`, `Inventory Rules.md` and `Optional Rules.md` as rules in force, after a report that proposed text was withheld.
+2. **Why?** Established: a section that the index calls Approved was used whole, and nothing looked inside it. Inferred: the index was built by searching for a marker in one spelling, and these records use another.
+3. **What assumption contributed?** That a section-level statement settles everything inside it, although the same work had shown that the index's line numbers were sometimes wrong.
+4. **Was this a known failure?** Yes. It is the fault of the previous correction record in a new place: a remaining gap treated as closed. It is also close to BCR-0003, incomplete work reported as complete.
+5. **What principle applies?** The most specific and most restrictive statement wins. A list being approved does not approve what is on it.
+6. **What prevents a repeat?** The engine reads the status of each record and row in approved sections too. A test covers an approved list that holds proposals.
+7. **How is it verified?** By that test and the passage list for d369437. A status in an unexpected wording could still pass, so an independent look at the active passages is worth having.
+
+#### Decisions awaiting the owner
+All text named here is withheld until it is settled. Settling it means a record in Foundation, which this work may not change.
+
+1. **F22G parameters marked (P)** in Property and Facilities (service lives, 2% owner return, 25% rent ceiling, 25% landlord share). DR-11 says "all values and formulas are preserved". The same file says "Any parameter marked P with no located decision remains Proposed".
+2. **F18C purchase and rationing limits and the crisis factors of 3 and 10.** DR-20 says "Provisional, not mandatory". The section header says "Proposed, not used". Treated as proposed.
+3. **Construction 6.5a.** A precedence note says the section is still Proposed. Its status line says DR-09 made it Provisional.
+4. **Headings marked (P) with no decision found:** the glossary and ownership expansions in Game Foundations, "Post-play corrections" in Advancement, and "GM Handbook procedure" in Campaign Management.
+5. **Agriculture 6, livestock.** The structure is approved, the figures are Proposed, and the text does not separate them.
+6. **Construction F22H** availability, pricing and Reference Details, and the cross-system addendum in Economics.
+7. **Upkeep, not a rules decision.** Inventory Rules 10 calls items proposed "until" decisions that CF-295 has since accepted. The index calls four sections Approved that hold proposed records (RE-19).
+
+Withheld with no decision proposed, because they read as discussion, candidates, containers or findings: Skills lines 119 to 370, "Specialist tool candidates" in Crafting, and short introductions in several files. The evidence file lists every one.
+
+Also waiting: both assessments, the reading of the mappings (RE-22), whether CI should be required before a merge, the earlier Codex D100 decision, and repair of Foundation's archived links.

@@ -7,13 +7,15 @@ use std::sync::Arc;
 
 use devlab_contracts::{
     ActionRequest, Change, Coverage, CoverageStatus as Status, Disposition, Modifier, Note,
-    Resolution, RuleBook, State, key, link_name,
+    Provenance, Resolution, RuleBook, State, key, link_name,
 };
 use serde_json::Value;
 
 use crate::dice::Dice;
 use crate::formula::{Lookup, Val};
-use crate::spec::{Condition, Ladder, Mechanic, Rule, Step, StepOp, compile_all};
+use crate::spec::{
+    Combine, Condition, Ladder, Mechanic, Rule, Stacking, Step, StepOp, compile_all,
+};
 
 /// Why an action ended early.
 struct Stop(Disposition, String);
@@ -151,7 +153,7 @@ impl Engine {
         match &self.rules[i] {
             _ if !note.active() => Err((
                 Status::Missing,
-                format!("'{name}' exists only as {} material", note.authority),
+                format!("'{name}' exists only as {} material", note.standing()),
             )),
             Some(Ok(Some(rule))) => Ok((note, rule)),
             Some(Ok(None)) => Err((
@@ -180,7 +182,7 @@ impl Engine {
             })
     }
 
-    fn conditions(&self) -> impl Iterator<Item = (&Note, Result<&Condition, String>)> {
+    pub fn conditions(&self) -> impl Iterator<Item = (&Note, Result<&Condition, String>)> {
         self.book
             .notes
             .iter()
@@ -220,6 +222,7 @@ impl Engine {
             dice: vec![],
             changes: vec![],
             gaps: vec![],
+            provenance: vec![],
         };
         let start = self.dice.log.len();
         // The dice move out for the call so rules can be borrowed while rolling.
@@ -242,7 +245,43 @@ impl Engine {
             }
         }
         r.dice = self.dice.log[start..].to_vec();
+        r.provenance = self.provenance(&r);
         r
+    }
+
+    /// The text behind every rule that was consulted, whether or not it applied.
+    fn provenance(&self, r: &Resolution) -> Vec<Provenance> {
+        let mut out: Vec<Provenance> = vec![];
+        for c in &r.coverage {
+            for i in self.book.find(&c.rule) {
+                let p = provenance(&self.book.notes[i]);
+                if !out.iter().any(|o| o.path == p.path) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// Every rule that can be run, with the text it rests on.
+    pub fn definitions(&self) -> Vec<Provenance> {
+        self.book
+            .notes
+            .iter()
+            .zip(&self.rules)
+            .filter(|(_, r)| matches!(r, Some(Ok(Some(_)))))
+            .map(|(n, _)| provenance(n))
+            .collect()
+    }
+
+    pub fn stacking(&self, reference: &str) -> Result<(&Note, &Stacking), (Status, String)> {
+        match self.rule(reference)? {
+            (n, Rule::Stacking(s)) => Ok((n, s)),
+            (n, _) => Err((
+                Status::Missing,
+                format!("'{}' is a {}, not a stacking rule", n.title, n.kind),
+            )),
+        }
     }
 
     fn run(&self, r: &mut Resolution, dice: &mut Dice) -> Result<State, Stop> {
@@ -309,6 +348,9 @@ impl Engine {
                 r.modifiers.push(Modifier {
                     rule: cond.id.clone(),
                     value,
+                    owner: c.owner.clone(),
+                    category: c.category.clone(),
+                    dropped: None,
                 });
                 cover(r, &cond.id, Status::Applied, format!("{value:+}"));
             } else {
@@ -320,10 +362,8 @@ impl Engine {
                 );
             }
         }
-        env.local(
-            "modifiers",
-            Val::Num(r.modifiers.iter().map(|m| m.value).sum()),
-        );
+        let total = self.combine(r, spec)?;
+        env.local("modifiers", Val::Num(total));
 
         for step in &spec.cost {
             apply(step, &mut env, dice, r)?;
@@ -392,6 +432,116 @@ impl Engine {
         Ok(env.state)
     }
 
+    /// Adds up the modifiers that count, and marks the ones that do not.
+    fn combine(&self, r: &mut Resolution, spec: &Mechanic) -> Result<f64, Stop> {
+        let found = spec.stacking.as_ref().map(|s| self.stacking(s));
+        // A stacking rule that is missing was already reported as a broken dependency.
+        let rule = found.transpose().map_err(|(_, why)| Stop::from(why))?;
+        let combine = |m: &Modifier| -> Option<Combine> {
+            let (_, s) = rule.as_ref()?;
+            let wanted = key(m.category.as_deref()?);
+            let hit = s.categories.iter().find(|(name, _)| key(name) == wanted);
+            hit.map(|(_, c)| *c)
+        };
+        let unresolved = |status, r: &mut Resolution, id: &str, why: String| {
+            cover(r, id, status, why.clone());
+            Stop(Disposition::Unresolved, why)
+        };
+        if let Some((note, _)) = &rule
+            && let Some(m) = r.modifiers.iter().find(|m| combine(m).is_none())
+        {
+            let why = format!(
+                "{} does not say how {} ({}) combines with other modifiers",
+                note.title,
+                m.rule,
+                m.category.as_deref().unwrap_or("no category")
+            );
+            return Err(unresolved(Status::Unresolved, r, &note.id, why));
+        }
+        for i in 0..r.modifiers.len() {
+            let m = r.modifiers[i].clone();
+            let same = |o: &&Modifier| {
+                let source = |m: &Modifier| key(link_name(m.owner.as_deref().unwrap_or(&m.rule)));
+                o.dropped.is_none() && source(o) == source(&m)
+            };
+            let Some(first) = r.modifiers[..i].iter().find(same).cloned() else {
+                continue;
+            };
+            if first.value == m.value {
+                r.modifiers[i].dropped = Some(format!(
+                    "the same source as {}, which counts once",
+                    first.rule
+                ));
+            } else if combine(&m) != Some(Combine::Worst) || combine(&first) != Some(Combine::Worst)
+            {
+                let why = format!(
+                    "{} gives {:+} and {} gives {:+} for the same source ({})",
+                    first.rule,
+                    first.value,
+                    m.rule,
+                    m.value,
+                    m.owner.as_deref().unwrap_or(&m.rule)
+                );
+                return Err(unresolved(Status::Contradiction, r, &m.rule, why));
+            }
+        }
+        let Some((note, stacking)) = rule else {
+            let counted = r.modifiers.iter().filter(|m| m.dropped.is_none());
+            return Ok(counted.fold(0.0, |sum, m| sum + m.value));
+        };
+        for (name, _) in stacking
+            .categories
+            .iter()
+            .filter(|(_, c)| **c == Combine::Worst)
+        {
+            let kind = |m: &Modifier| {
+                m.dropped.is_none() && m.category.as_ref().is_some_and(|c| key(c) == key(name))
+            };
+            let mut worst: Option<usize> = None;
+            for i in (0..r.modifiers.len())
+                .filter(|&i| kind(&r.modifiers[i]))
+                .collect::<Vec<_>>()
+            {
+                let loser = match worst {
+                    Some(w) if r.modifiers[i].value < r.modifiers[w].value => w,
+                    Some(_) => i,
+                    None => {
+                        worst = Some(i);
+                        continue;
+                    }
+                };
+                if worst == Some(loser) {
+                    worst = Some(i);
+                }
+                r.modifiers[loser].dropped = Some(format!("only the worst {name} counts"));
+            }
+        }
+        // Starting from 0 keeps an empty total from being written as "-0".
+        let raw: f64 = r
+            .modifiers
+            .iter()
+            .filter(|m| m.dropped.is_none())
+            .fold(0.0, |sum, m| sum + m.value);
+        if let Some(limit) = stacking.infeasible_below
+            && raw < limit
+        {
+            let why =
+                format!("modifiers total {raw}, below {limit}, so the action is not feasible");
+            cover(r, &note.id, Status::Blocked, why.clone());
+            return Err(Stop(Disposition::Blocked, why));
+        }
+        let total = stacking.cap.map_or(raw, |cap| raw.max(cap));
+        cover(
+            r,
+            &note.id,
+            Status::Applied,
+            format!("{raw:+} counted as {total:+}"),
+        );
+        Ok(total)
+    }
+
+    /// Finds the ladder, after checking that everything the rule relies on can run. That includes what
+    /// those rules rely on in turn.
     fn dependencies(
         &self,
         r: &mut Resolution,
@@ -400,33 +550,43 @@ impl Engine {
     ) -> Result<Option<(&Note, &Ladder)>, Stop> {
         let mut broken = vec![];
         let mut faulty = false;
-        let mut ladder = None;
-        let expected = spec.expects.iter().map(|e| (e, self.rule(e).err()));
-        let resolution = spec.resolution.iter().map(|e| match self.ladder(e) {
-            Ok(found) => {
-                ladder = Some(found);
-                (e, None)
+        let mut seen = HashSet::from([note.id.clone()]);
+        let mut waiting = vec![spec];
+        while let Some(m) = waiting.pop() {
+            for reference in &m.expects {
+                match self.rule(reference) {
+                    Ok((n, rule)) if seen.insert(n.id.clone()) => {
+                        if let Rule::Mechanic(next) = rule {
+                            waiting.push(next);
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(why) => broken.push((reference, why)),
+                }
             }
-            Err(why) => (e, Some(why)),
-        });
-        for (reference, problem) in expected.chain(resolution) {
-            if let Some((status, why)) = problem {
-                faulty |= status == Status::Error;
-                cover(r, link_name(reference), status, why.clone());
-                broken.push(why);
+            if let Some(reference) = &m.resolution {
+                broken.extend(self.ladder(reference).err().map(|why| (reference, why)));
+            }
+            if let Some(reference) = &m.stacking {
+                broken.extend(self.stacking(reference).err().map(|why| (reference, why)));
             }
         }
-        if broken.is_empty() {
-            return Ok(ladder);
+        let mut whys = vec![];
+        for (reference, (status, why)) in broken {
+            faulty |= status == Status::Error;
+            cover(r, link_name(reference), status, why.clone());
+            whys.push(why);
         }
-        let why = format!("{} depends on: {}", note.title, broken.join("; "));
+        if whys.is_empty() {
+            return Ok(spec.resolution.as_ref().and_then(|l| self.ladder(l).ok()));
+        }
         Err(Stop(
             if faulty {
                 Disposition::Error
             } else {
                 Disposition::Unresolved
             },
-            why,
+            format!("{} depends on: {}", note.title, whys.join("; ")),
         ))
     }
 
@@ -461,6 +621,16 @@ impl Engine {
             r.request.params.insert(name.clone(), value);
         }
         Ok(())
+    }
+}
+
+fn provenance(n: &Note) -> Provenance {
+    Provenance {
+        rule: n.id.clone(),
+        path: n.path.clone(),
+        digest: n.digest.clone(),
+        authority: n.authority,
+        sources: n.sources.clone(),
     }
 }
 

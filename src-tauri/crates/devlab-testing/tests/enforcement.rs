@@ -82,6 +82,9 @@ fn sample() -> Vault {
 /// The sample vault plus some extra notes.
 fn with(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
     let dir = tempfile::tempdir().unwrap();
+    // This vault states that its notes set their own standing.
+    let own = r#"{"name": "test", "note_status": true, "paths": []}"#;
+    fs::write(dir.path().join("authority.json"), own).unwrap();
     for n in &sample().book.notes {
         let from = sample().root.join(&n.path);
         fs::copy(

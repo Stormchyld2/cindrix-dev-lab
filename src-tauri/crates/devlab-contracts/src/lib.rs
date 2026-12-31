@@ -81,15 +81,28 @@ impl fmt::Display for Authority {
     }
 }
 
-/// One section of a note, and why it was or was not used.
+/// A run of lines in one section that share a class, and why it was or was not used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passage {
     /// First line in the file.
     pub line: usize,
+    /// Last line in the file.
+    pub end: usize,
     pub heading: String,
     pub authority: Authority,
     pub included: bool,
     pub basis: String,
+}
+
+/// Text in the vault that supports an executable definition kept outside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    pub path: String,
+    pub section: String,
+    /// Where the quoted text starts.
+    pub line: usize,
+    pub authority: Authority,
+    pub quote: String,
 }
 
 #[derive(Debug, Clone)]
@@ -113,12 +126,35 @@ pub struct Note {
     pub path: String,
     /// Note names, or vault-relative paths without `.md`. Both resolve through [`RuleBook::find`].
     pub links: Vec<String>,
+    /// The optional module it belongs to.
+    pub module: Option<String>,
+    /// False when it belongs to an optional module that was not selected.
+    pub enabled: bool,
+    /// Changes whenever the file's content does.
+    pub digest: String,
+    /// For a definition kept outside the vault: the vault text that supports it.
+    pub sources: Vec<Source>,
 }
 
 impl Note {
     /// Everything else is indexed and searchable but never used as a rule.
     pub fn active(&self) -> bool {
-        self.authority.in_force()
+        self.authority.in_force() && self.enabled
+    }
+
+    /// Guidance from an optional module that was selected. It may be read, but supplies no rule.
+    pub fn guide(&self) -> bool {
+        self.authority == Authority::Reference && self.module.is_some() && self.enabled
+    }
+
+    /// Why it is not in use, in a few words.
+    pub fn standing(&self) -> String {
+        match &self.module {
+            Some(m) if !self.enabled => {
+                format!("{}, in optional module {m}, which is off", self.authority)
+            }
+            _ => self.authority.to_string(),
+        }
     }
 
     fn stem(&self) -> &str {
@@ -231,6 +267,26 @@ pub struct Coverage {
 pub struct Modifier {
     pub rule: String,
     pub value: f64,
+    /// The rule that owns the modifier's source, when that is not `rule` itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// The kind of modifier, as the stacking rule names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Why it was found but not counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<String>,
+}
+
+/// Which text a rule in a result came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    pub rule: String,
+    pub path: String,
+    pub digest: String,
+    pub authority: Authority,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -272,6 +328,9 @@ pub struct Resolution {
     pub dice: Vec<DiceRoll>,
     pub changes: Vec<Change>,
     pub gaps: Vec<String>,
+    /// Every rule consulted, with the text it rests on.
+    #[serde(default)]
+    pub provenance: Vec<Provenance>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -421,12 +480,22 @@ pub struct RunIdentity {
     pub rng: String,
     pub seed: u64,
     pub vault: String,
+    /// Commit checked out in the vault's Git repository, if it has one. Files may differ from it; the
+    /// fingerprint covers what was read.
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// Optional modules that were selected.
+    #[serde(default)]
+    pub modules: Vec<String>,
     /// How note authority was decided.
     pub authority: String,
     /// Why this run cannot show that every applicable rule was used. Never empty.
     pub coverage_limits: Vec<String>,
     pub scenario: String,
     pub provider: String,
+    /// Every rule that could be run, with the text it rests on.
+    #[serde(default)]
+    pub definitions: Vec<Provenance>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

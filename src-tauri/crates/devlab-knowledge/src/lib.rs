@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 mod authority;
+mod layers;
+mod passages;
 pub use authority::Profile;
 use authority::{Classifier, Texts};
 
@@ -43,9 +45,27 @@ pub struct Vault {
     pub broken_links: Vec<BrokenLink>,
     /// The authority profile in use.
     pub authority: String,
-    /// Changes whenever any note's path or content changes.
+    /// Changes whenever any file that was read changes, including layers and the authority profile.
     pub fingerprint: String,
+    /// Commit checked out in the vault's Git repository, if it has one.
+    pub revision: Option<String>,
+    /// Optional modules that were selected.
+    pub modules: Vec<String>,
 }
+
+/// How to read a vault.
+#[derive(Default)]
+pub struct Options {
+    /// Used instead of a built-in profile or the vault's own `authority.json`.
+    pub profile: Option<Profile>,
+    /// Folders of definitions, characters and scenarios that belong to the vault but are not in it.
+    pub layers: Vec<PathBuf>,
+    /// Optional modules to switch on. All are off otherwise.
+    pub modules: Vec<String>,
+}
+
+/// The file in which a vault, or a layer, states what in it is in force.
+const OWN_PROFILE: &str = "authority.json";
 
 fn issue(kind: &str, location: &str, detail: impl Into<String>) -> Issue {
     Issue {
@@ -145,6 +165,101 @@ fn join(from: &str, link: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
+fn hex(digest: &[u8]) -> String {
+    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Reads every Markdown file under a folder.
+fn read(root: &Path, hash: &mut Sha256, problems: &mut Vec<Issue>) -> io::Result<(PathBuf, Texts)> {
+    let root = root.canonicalize()?;
+    if !root.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is not a folder",
+            root.display()
+        )));
+    }
+    let mut texts = Texts::new();
+    // Links on disk are not followed, so a vault cannot pull in files from outside itself.
+    let walk = WalkDir::new(&root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+    for entry in walk {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                problems.push(issue("unreadable", &root.to_string_lossy(), e.to_string()));
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() || entry.path().extension().is_none_or(|x| x != "md") {
+            continue;
+        }
+        let rel = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+        let rel = rel
+            .iter()
+            .map(|p| p.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        let raw = match fs::read(entry.path()) {
+            Ok(raw) => raw,
+            Err(e) => {
+                problems.push(issue("unreadable", &rel, e.to_string()));
+                continue;
+            }
+        };
+        hash.update(rel.as_bytes());
+        hash.update([0]);
+        hash.update(Sha256::digest(&raw));
+        texts.insert(rel, String::from_utf8_lossy(&raw).into_owned());
+    }
+    Ok((root, texts))
+}
+
+/// A folder's own statement of what in it is in force. One that cannot be read is an error, because
+/// going on without it would change what counts.
+fn own_profile(root: &Path, hash: &mut Sha256) -> io::Result<Option<Profile>> {
+    let path = root.join(OWN_PROFILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    hash.update(text.as_bytes());
+    Profile::from_json(&text)
+        .map(Some)
+        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+}
+
+/// The commit a Git repository has checked out, read from its files. No Git program is run.
+fn revision(root: &Path) -> Option<String> {
+    let dot = root
+        .ancestors()
+        .map(|p| p.join(".git"))
+        .find(|p| p.exists())?;
+    let text = |p: PathBuf| fs::read_to_string(p).ok().map(|t| t.trim().to_string());
+    let dir = if dot.is_dir() {
+        dot
+    } else {
+        // A worktree or submodule: a file that points at the real folder.
+        dot.parent()?
+            .join(text(dot.clone())?.strip_prefix("gitdir: ")?)
+    };
+    let head = text(dir.join("HEAD"))?;
+    let Some(name) = head.strip_prefix("ref: ") else {
+        return Some(head);
+    };
+    let common = text(dir.join("commondir")).map_or(dir.clone(), |c| dir.join(c));
+    text(dir.join(name))
+        .or_else(|| text(common.join(name)))
+        .or_else(|| {
+            let packed = text(common.join("packed-refs"))?;
+            packed
+                .lines()
+                .find_map(|l| l.strip_suffix(name)?.strip_suffix(' ').map(String::from))
+        })
+}
+
 /// A link as written, before it is resolved.
 struct Link {
     line: usize,
@@ -161,65 +276,76 @@ impl Vault {
     }
 
     pub fn open_with(root: &Path, profile: Option<Profile>) -> io::Result<Self> {
-        let root = root.canonicalize()?;
-        if !root.is_dir() {
-            return Err(io::Error::other(format!(
-                "{} is not a folder",
-                root.display()
-            )));
-        }
-        let (mut texts, mut problems) = (Texts::new(), vec![]);
-        let mut order = vec![];
+        Self::open_options(
+            root,
+            Options {
+                profile,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn open_options(root: &Path, options: Options) -> io::Result<Self> {
+        let mut problems = vec![];
         let mut hash = Sha256::new();
-        // Links on disk are not followed, so a vault cannot pull in files from outside itself.
-        let walk = WalkDir::new(&root)
-            .sort_by_file_name()
-            .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
-        for entry in walk {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(e) => {
-                    problems.push(issue("unreadable", &root.to_string_lossy(), e.to_string()));
-                    continue;
-                }
-            };
-            if !entry.file_type().is_file() || entry.path().extension().is_none_or(|x| x != "md") {
-                continue;
-            }
-            let rel = entry.path().strip_prefix(&root).unwrap_or(entry.path());
-            let rel = rel
-                .iter()
-                .map(|p| p.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let raw = match fs::read(entry.path()) {
-                Ok(raw) => raw,
-                Err(e) => {
-                    problems.push(issue("unreadable", &rel, e.to_string()));
-                    continue;
-                }
-            };
-            hash.update(rel.as_bytes());
-            hash.update([0]);
-            hash.update(Sha256::digest(&raw));
-            texts.insert(rel.clone(), String::from_utf8_lossy(&raw).into_owned());
-            order.push(rel);
+        let (root, texts) = read(root, &mut hash, &mut problems)?;
+        let own = own_profile(&root, &mut hash)?;
+        let built_in = Profile::built_in(&texts);
+        if own.is_some() && built_in.is_some() && options.profile.is_none() {
+            problems.push(issue(
+                "authority conflict",
+                OWN_PROFILE,
+                "ignored: this vault is one that a built-in profile covers",
+            ));
         }
-        let fingerprint = hash
-            .finalize()
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let profile = profile.or_else(|| Profile::built_in(&texts));
+        let profile = options.profile.or(built_in).or(own);
+        hash.update(format!("{profile:?}"));
         let classes = Classifier::new(profile, &texts, &mut problems);
+        let on = |module: &Option<String>| {
+            module
+                .as_ref()
+                .is_none_or(|m| options.modules.iter().any(|x| key(x) == key(m)))
+        };
         let (mut notes, mut links) = (vec![], vec![]);
-        for rel in &order {
-            let (note, found) = parse(rel, &texts[rel], &classes, &mut problems);
+        for (rel, text) in &texts {
+            let (mut note, found) = parse(rel, text, &classes, &mut problems);
+            note.enabled = on(&note.module);
             links.extend(found.into_iter().map(|l| (notes.len(), l)));
             notes.push(note);
         }
+        let own_notes = notes.len();
+        for folder in &options.layers {
+            let (folder, layer) = read(folder, &mut hash, &mut problems)?;
+            if folder.starts_with(&root) || root.starts_with(&folder) {
+                return Err(io::Error::other(format!(
+                    "{} overlaps the vault, so its notes would be read twice",
+                    folder.display()
+                )));
+            }
+            let own = own_profile(&folder, &mut hash)?;
+            let classes = Classifier::new(own, &layer, &mut problems);
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            for (rel, text) in &layer {
+                let (mut note, _) = parse(rel, text, &classes, &mut problems);
+                note.path = format!("@{name}/{rel}");
+                note.enabled = on(&note.module);
+                layers::admit(&mut note, &notes[..own_notes], &texts, &mut problems);
+                notes.push(note);
+            }
+        }
+        for m in &options.modules {
+            if !notes
+                .iter()
+                .any(|n| n.module.as_ref().is_some_and(|x| key(x) == key(m)))
+            {
+                problems.push(issue(
+                    "unknown module",
+                    m,
+                    "nothing here belongs to this module",
+                ));
+            }
+        }
+        let fingerprint = hex(&hash.finalize());
         let mut undeclared: BTreeMap<&str, usize> = BTreeMap::new();
         for n in notes.iter().filter(|n: &&Note| n.basis == UNDECLARED) {
             *undeclared
@@ -231,10 +357,10 @@ impl Vault {
                 .or_default() += 1;
         }
         for (root, count) in undeclared {
-            let how = if classes.has_profile {
+            let how = if !classes.name.starts_with("none:") {
                 "no declaration in the authority profile covers them"
             } else {
-                "they have no status and no authority profile applies"
+                "no authority profile applies, and a note cannot vouch for itself"
             };
             problems.push(issue(
                 "undeclared authority",
@@ -242,6 +368,7 @@ impl Vault {
                 format!("{count} note(s) not used as rules: {how}"),
             ));
         }
+        let revision = revision(&root);
         let mut vault = Self {
             root,
             book: Arc::default(),
@@ -249,6 +376,8 @@ impl Vault {
             broken_links: vec![],
             authority: classes.name,
             fingerprint,
+            revision,
+            modules: options.modules,
         };
         vault.link_paths(&mut notes, &links);
         vault.book = Arc::new(RuleBook::new(notes));
@@ -354,7 +483,7 @@ impl Vault {
 
     /// Keyword search over active notes, then one step along the links of each hit.
     pub fn search(&self, query: &str, limit: usize) -> Vec<&Note> {
-        let mut hits = self.ranked(query, limit, false);
+        let mut hits = self.ranked(query, limit, Note::active, false);
         for n in hits.clone() {
             for linked in n.links.iter().filter_map(|l| self.book.get(l)) {
                 if hits.len() < limit * 2 && !hits.iter().any(|h| h.path == linked.path) {
@@ -365,13 +494,30 @@ impl Vault {
         hits
     }
 
+    /// Keyword search over current material that owns no rules: registers, guides, quick references and
+    /// optional guides, whether or not their module is on. For people. Never offered as rules.
+    pub fn search_reference(&self, query: &str, limit: usize) -> Vec<&Note> {
+        self.ranked(query, limit, |n| n.authority == Authority::Reference, false)
+    }
+
+    /// Guides from optional modules that were selected.
+    pub fn guides(&self) -> impl Iterator<Item = &Note> {
+        self.book.notes.iter().filter(|n| n.guide())
+    }
+
     /// Keyword search over everything, including archived notes and withheld sections. For people
     /// studying a ruleset's history. Its results must never be offered as rules.
     pub fn search_history(&self, query: &str, limit: usize) -> Vec<&Note> {
-        self.ranked(query, limit, true)
+        self.ranked(query, limit, |_| true, true)
     }
 
-    fn ranked(&self, query: &str, limit: usize, history: bool) -> Vec<&Note> {
+    fn ranked(
+        &self,
+        query: &str,
+        limit: usize,
+        wanted: impl Fn(&Note) -> bool,
+        history: bool,
+    ) -> Vec<&Note> {
         let words = |s: &str| -> HashSet<String> {
             s.to_lowercase()
                 .split(|c: char| !c.is_alphanumeric())
@@ -386,7 +532,7 @@ impl Vault {
             .notes
             .iter()
             .enumerate()
-            .filter(|(_, n)| history || n.active())
+            .filter(|(_, n)| wanted(n))
         {
             let head = words(
                 &[&[n.id.clone(), n.title.clone()][..], &n.aliases, &n.tags]
@@ -473,8 +619,8 @@ fn standing(
     match (own, declared) {
         (Some(o), Some((d, basis))) if d >= o => (d, basis),
         (None, Some((d, basis))) => (d, basis),
-        // Under a profile, a folder nobody declared cannot declare itself.
-        (Some(o), None) if classes.has_profile && o < Authority::Unresolved => {
+        // A note's own word counts only where the vault says so. It can always hold itself back.
+        (Some(o), None) if !classes.note_status && o < Authority::Unresolved => {
             (Authority::Unresolved, UNDECLARED.into())
         }
         (Some(o), _) => (o, "the note's own frontmatter".into()),
@@ -558,11 +704,9 @@ fn parse(
         );
     }
     let (body, withheld, passages) = classes.sections(rel, body, first, problems);
-    if authority.in_force() && body.is_empty() && !withheld.is_empty() {
-        (authority, basis) = (
-            Authority::Unresolved,
-            "none of its sections is in force as a whole".into(),
-        );
+    let bare = |l: &str| l.trim().is_empty() || l.starts_with('#') || l.starts_with("[withheld:");
+    if authority.in_force() && body.lines().all(bare) && !withheld.is_empty() {
+        (authority, basis) = (Authority::Unresolved, "nothing in it is in force".into());
     }
     let note = Note {
         id: field("id").unwrap_or_else(|| stem.into()),
@@ -579,6 +723,10 @@ fn parse(
         passages,
         path: rel.into(),
         links: names,
+        module: classes.module(rel).or_else(|| field("module")),
+        enabled: true,
+        digest: hex(&Sha256::digest(raw.as_bytes())),
+        sources: vec![],
         meta,
     };
     (note, links)
@@ -591,6 +739,11 @@ mod tests {
     /// Notes are marked active unless they say otherwise.
     fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
         let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(OWN_PROFILE),
+            r#"{"name": "test", "note_status": true, "paths": []}"#,
+        )
+        .unwrap();
         for (name, text) in files {
             let p = dir.path().join(name);
             fs::create_dir_all(p.parent().unwrap()).unwrap();

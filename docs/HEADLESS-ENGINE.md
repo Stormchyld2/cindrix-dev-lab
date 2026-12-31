@@ -1,6 +1,6 @@
 # Headless engine
 
-Status: first working slice, 2026-12-29; enforcement and source authority corrected 2026-12-31, and again the same day after the Atlas review. It covers parts of DL-01, DL-02 and DL-04, not any complete package. There is no desktop interface yet. DL-00, a Windows desktop build and owner acceptance are outstanding.
+Status: first working slice, 2026-12-29; corrected and extended on 2026-12-31, first after the Atlas review and then in a further package. It covers parts of DL-01, DL-02 and DL-04, not any complete package. There is no desktop interface yet. DL-00, a Windows desktop build and owner acceptance are outstanding.
 
 ## Try it
 Needs the Rust toolchain. From `src-tauri`:
@@ -26,11 +26,26 @@ Usual addresses are port 8080 for llama.cpp, 11434 for Ollama and 1234 for LM St
 | Command | Result |
 |---|---|
 | `identify <vault> "<action>"` | Which mechanics the engine says an action calls for, and why others are ruled out |
-| `search <vault> "<words>"` | Notes in force only. `--history` adds everything else, each marked with its class and reason |
+| `search <vault> "<words>"` | Rules in force, then reference material under its own heading. `--history` adds everything else, each marked with its class and reason |
 | `links <vault>` | Every broken link as CSV |
-| `authority <vault>` | Every note and section as CSV: its class, whether it is used, and why |
+| `authority <vault>` | Every note and passage as CSV: lines, class, whether it is used, and why |
+| `coverage <vault>` | Every section in force as CSV, with the definitions that quote it |
 
-`--authority FILE` replaces the built-in authority profile in any command. Add `--help` to any command for its options.
+These work in any command:
+
+| Option | Effect |
+|---|---|
+| `--with FOLDER` | Reads definitions, characters or scenarios kept outside the vault |
+| `--module NAME` | Switches on an optional module, such as `CWD`. Off by default |
+| `--authority FILE` | Replaces the authority profile |
+
+To run the Foundation, which stays unchanged:
+
+```
+cargo run -- resolve <Foundation> foundation-check lead --with ../adapters/foundation/mappings --with ../fixtures/foundation-play
+```
+
+Add `--help` to any command for its options.
 
 ## Crates
 | Crate | Role |
@@ -44,13 +59,14 @@ Usual addresses are port 8080 for llama.cpp, 11434 for Ollama and 1234 for LM St
 | `devlab-cli` | The `devlab` command |
 
 ## Executable rules
-The engine runs only rules that carry a definition in their frontmatter, and never derives one from prose. `fixtures/synthetic-vault` has an example of each `type`:
+The engine runs only written definitions and never derives one from prose. A definition is frontmatter, in the rule's own note or in a folder given with `--with`. `fixtures/synthetic-vault` has an example of each `type`:
 
 | `type` | Settings | Purpose |
 |---|---|---|
 | `resolution` | `roll`, `clamp`, `outcomes` | A dice system; the first matching outcome wins |
 | `mechanic` | `triggers`, `resolution`, `needs_target`, `params`, `expects`, `requires`, `cost`, `target`, `effects` | An action |
-| `condition` | `applies_to`, `when`, `modifier` | Applied by the engine, once each |
+| `condition` | `applies_to`, `when`, `modifier`, `category`, `owner` | Applied by the engine, once for each source |
+| `stacking` | `categories`, `cap`, `infeasible_below` | How modifiers combine: the worst of a category or its sum, a limit, and the point where no roll is allowed |
 | `exemption` | `covers` | Acts that the rules say need no mechanic |
 | `inventory` | A list of `rule`, `triggers`, `source` | Rules that must exist, whether or not they are defined yet |
 | `entity` | `stats` | Starting sheet |
@@ -59,7 +75,7 @@ The engine runs only rules that carry a definition in their frontmatter, and nev
 - An `effects` entry names an `outcome` from the dice system, or `any success`, `any failure` or `always`.
 - `expects` lists rules this one relies on. If one is missing, the action stops before any roll.
 - Unknown settings are errors, so a typo cannot switch off part of a rule.
-- A note needs `status: active` or `provisional`, or a profile that covers it. Anything else, including no status at all, keeps it out of play.
+- A definition is used only while its note is in force. See Source authority.
 - `triggers` are words in a player's action that make the mechanic mandatory. The ID, title and aliases always count. Regular endings and common irregular verbs match, so `grab` covers "grabbing" and `shoot` covers "shot". Synonyms do not match unless you list them.
 
 ## How a ruling is enforced
@@ -74,14 +90,19 @@ The report puts each action in one class and counts only a confirmed, evaluated 
 ## Source authority
 Only material shown to be in force supplies rules. Nothing is active by default, and a folder's name proves nothing.
 
-- **Without a profile,** each note must carry its own `status`.
 - **With a profile,** a declared folder or the section index must cover the note, and the note cannot override that. Each declaration is a sentence quoted from the repository. If the sentence changes, the authority goes with it.
-- **By section,** when a repository has a section index. Approved and provisional sections are used, and provisional ones are labelled. Mixed, proposed, superseded, unlisted and non-normative sections are withheld.
+- **Without a profile,** nothing is in force. A vault can let its notes state their own `status` with an `authority.json` in its root that says `"note_status": true`, as the sample vault does.
+- **By passage.** The section index gives a section its class. Passages inside it that are marked otherwise keep their own class, and so does any record that calls itself proposed. Provisional text is used and labelled.
+- **Unclear passages** are withheld, with the text a marker might also cover.
+- **Reference material** can be searched and never supplies a mechanic. Guides, such as Chaos-Inspired World Dynamics, are reference that a run can switch on for the GM to read.
 - **Conflicts** take the more restrictive reading and are reported.
 
-`adapters/foundation/authority.json` is the profile for Foundation. It is chosen automatically when a vault contains one of its sentences.
+`adapters/foundation/authority.json` is the profile for Foundation. It is chosen by file paths, so Foundation without its declarations has no rules in force, instead of falling back to weaker checks.
 
-This format is a proposal. The alternative in BUILD-STRUCTURE.md, separate adapter files that map rule IDs to operations, would leave Foundation documents untouched. The choice needs an owner decision before Foundation rules are mapped.
+## Definitions kept outside a vault
+`adapters/foundation/mappings` holds the definitions for Foundation. Each has a `source` list with `path`, `section` and `quote`. The engine finds the quote inside one passage in force every time it opens the vault. If it cannot, the definition is off and reported. A definition resting on provisional text is provisional.
+
+This checks that the text is there, not that the definition reads it correctly. Keeping definitions in files beside the vault follows BUILD-STRUCTURE.md and leaves Foundation untouched. It awaits the owner's acceptance.
 
 ## Findings
 | Origin | Meaning |
@@ -96,16 +117,18 @@ This format is a proposal. The alternative in BUILD-STRUCTURE.md, separate adapt
 
 ## Evidence so far
 - The sample vault's D100 target, difficulty ladder and outcome bands match Foundation `Rules and Mechanics/Resolution.md` (28c08fc) at every target from 1 to 99. That is three rules copied by hand into a test vault, not Foundation compatibility.
-- `fixtures/foundation-resolution` transcribes six `Resolution.md` procedures as test data, including opposed checks over all 10,000 roll pairs. Four more are listed without a definition.
+- `adapters/foundation/mappings` defines six `Resolution.md` procedures, including opposed checks over all 10,000 roll pairs. They run on Foundation d369437. Four more are listed without a definition.
 - 20 full sessions and 400 random single actions match the retired Python prototype when its recorded dice are replayed.
 - The local provider was tested against a stand-in server, not a real model.
 - The tests and the scripted demo run on Linux and on a hosted Windows runner in CI, and on Linux with the minimum Rust version, 1.88. No one has used it on a real Windows machine.
 
 ## Limits
-The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-18.
+The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-25.
 
 - Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt or a likely misspelling, and leaves an unlisted synonym unresolved.
-- A mixed section of Foundation is withheld whole, including its approved text.
+- 89 passages of Foundation are withheld because nothing settles their status.
+- Twelve of 1,881 Foundation sections in force are quoted by a definition. The rest can be read, not played.
+- There is no clock, scheduled event or triggered follow-up.
 - The GM still picks the target and parameters, including difficulty.
 - Nothing checks whether narration contradicts the result. The recorded result always stands.
 - The coverage record lists rules the engine knows about. An inventory adds rules that must exist, but only those someone listed.

@@ -15,5 +15,7 @@ Initial supported ruleset: Cindrix TTRPG Foundation. Long-term compatibility: sy
 - [Brainstorming and design rationale](docs/BRAINSTORMING.md)
 
 - [Headless engine: how to run it](docs/HEADLESS-ENGINE.md)
+- [Probability, feedback and paper workload assessment](docs/PROBABILITY-AND-WORKLOAD-ASSESSMENT.md)
+- [Dev Lab as a Codex workspace: assessment](docs/CODEX-WORKSPACE-ASSESSMENT.md)
 
-Status: planning, with a first headless Rust engine in `src-tauri`. DL-00 outstanding. No Foundation document is executable yet; its resolution procedures are transcribed as test data only. No desktop interface, plugin system or donor imports.
+Status: planning, with a first headless Rust engine in `src-tauri`. DL-00 outstanding. Six Foundation resolution procedures run from hand-written definitions that quote it; the rest of Foundation can be read and searched but not played. No desktop interface, plugin system or donor imports.

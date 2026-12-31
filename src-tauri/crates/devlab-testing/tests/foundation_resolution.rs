@@ -1,7 +1,7 @@
 //! Checks the sample vault's D100 ladder against the Cindrix TTRPG Foundation.
 //!
 //! Every expected value below was transcribed from `Rules and Mechanics/Resolution.md` at Foundation
-//! commit 28c08fc, not taken from this engine or the Python prototype. This covers R01 (target and
+//! commit 28c08fc (unchanged in d369437), not taken from this engine or the Python prototype. This covers R01 (target and
 //! clamp), R03 (difficulty) and R06 (outcome bands) only. It is not a Foundation compatibility test.
 
 use std::path::PathBuf;

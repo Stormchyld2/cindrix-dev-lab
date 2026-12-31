@@ -1,5 +1,4 @@
 ---
-status: active
 id: resolution-inventory
 type: inventory
 inventory:
@@ -13,5 +12,7 @@ inventory:
   - {rule: Pushed Check, triggers: [push my luck, push the check], source: "Resolution.md, R02 Assistance, retries and extended checks"}
   - {rule: Combined Skills, triggers: [combined skills], source: "Resolution.md, R02 Assistance, retries and extended checks"}
   - {rule: Sensory Access, triggers: [sensory access], source: "Resolution.md, R01 Sensory access (OD-32)"}
+source:
+  - {path: "Rules and Mechanics/Resolution.md", section: "4. Supporting resolution mechanics", quote: "All of the following existing procedures should remain universal."}
 ---
 Every procedure in `Resolution.md` that an action can call for. The last four have no executable definition.

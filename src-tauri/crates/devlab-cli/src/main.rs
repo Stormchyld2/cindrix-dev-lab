@@ -8,9 +8,9 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use devlab_contracts::{ActionRequest, Event, Issue};
+use devlab_contracts::{ActionRequest, Event, Issue, Note};
 use devlab_intelligence::{LocalServer, Provider, Scripted};
-use devlab_knowledge::{Profile, Vault};
+use devlab_knowledge::{Options, Profile, Vault};
 use devlab_mechanics::formula::{Formula, Lookup, Val};
 use devlab_mechanics::{Dice, Engine};
 use devlab_storage::RunFolder;
@@ -20,11 +20,24 @@ use devlab_testing::{integrity, report};
 #[derive(Parser)]
 #[command(name = "devlab", version, about = "Playtest a Markdown ruleset")]
 struct Cli {
-    /// Authority profile (JSON) to use instead of a built-in one
-    #[arg(long, global = true, value_name = "FILE")]
-    authority: Option<PathBuf>,
+    #[command(flatten)]
+    reading: Reading,
     #[command(subcommand)]
     command: Command,
+}
+
+/// How to read the vault.
+#[derive(Args)]
+struct Reading {
+    /// Authority profile (JSON) to use instead of a built-in one or the vault's own authority.json
+    #[arg(long, global = true, value_name = "FILE")]
+    authority: Option<PathBuf>,
+    /// Folder of definitions, characters or scenarios kept outside the vault, repeatable
+    #[arg(long = "with", global = true, value_name = "FOLDER")]
+    layers: Vec<PathBuf>,
+    /// Optional module to switch on, repeatable
+    #[arg(long = "module", global = true, value_name = "NAME")]
+    modules: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -39,11 +52,11 @@ enum Command {
         #[arg(long)]
         strict: bool,
     },
-    /// Find notes by keyword (no AI). Only active rules, unless --history is given
+    /// Find notes by keyword (no AI). Rules in force first, then reference material marked as such
     Search {
         vault: PathBuf,
         query: String,
-        /// Include proposed, archived and superseded material, each marked as such
+        /// Rank everything together, including proposed, archived and superseded material, each marked as such
         #[arg(long)]
         history: bool,
         #[arg(long, default_value_t = 10)]
@@ -51,6 +64,8 @@ enum Command {
     },
     /// List every note and section as CSV, with its authority and why it is or is not used (no AI)
     Authority { vault: PathBuf },
+    /// List every section of rules in force as CSV, with the definitions that can run it (no AI)
+    Coverage { vault: PathBuf },
     /// List every broken link as CSV (no AI)
     Links { vault: PathBuf },
     /// Show which mechanics an action calls for (no AI)
@@ -132,15 +147,22 @@ fn seed_or_clock(seed: Option<u64>) -> u64 {
     })
 }
 
-fn open(path: &Path, authority: Option<&Path>) -> Result<Vault, String> {
-    let profile = authority
+fn open(path: &Path, reading: &Reading) -> Result<Vault, String> {
+    let profile = reading
+        .authority
+        .as_ref()
         .map(|p| {
             let text = std::fs::read_to_string(p)
                 .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
             Profile::from_json(&text)
         })
         .transpose()?;
-    Vault::open_with(path, profile)
+    let options = Options {
+        profile,
+        layers: reading.layers.clone(),
+        modules: reading.modules.clone(),
+    };
+    Vault::open_options(path, options)
         .map_err(|e| format!("cannot open the vault {}: {e}", path.display()))
 }
 
@@ -184,11 +206,11 @@ fn check(vault: &Vault, limit: usize, strict: bool) -> Result<bool, String> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let issues: Vec<Issue> = [
-        vault.problems.clone(),
-        integrity::check(&Engine::new(vault.book.clone(), Dice::seeded(0))),
-    ]
-    .concat();
+    if let Some(r) = &vault.revision {
+        println!("  Git commit {r}; the fingerprint covers what was read, committed or not");
+    }
+    let engine = Engine::new(vault.book.clone(), Dice::seeded(0));
+    let issues: Vec<Issue> = [vault.problems.clone(), integrity::check(&engine)].concat();
     let mut kinds: BTreeMap<&str, Vec<&Issue>> = BTreeMap::new();
     issues
         .iter()
@@ -206,15 +228,15 @@ fn check(vault: &Vault, limit: usize, strict: bool) -> Result<bool, String> {
         }
     }
     println!("\nmechanical coverage: not proven");
-    integrity::coverage_limits(&vault.book)
+    integrity::coverage_limits(&engine)
         .iter()
         .for_each(|l| println!("  {l}"));
     println!("\n{} issue(s)", issues.len());
     Ok(issues.is_empty() || !strict)
 }
 
-fn play(a: Play, authority: Option<&Path>) -> Result<bool, String> {
-    let vault = open(&a.vault, authority)?;
+fn play(a: Play, reading: &Reading) -> Result<bool, String> {
+    let vault = open(&a.vault, reading)?;
     let mut provider: Box<dyn Provider> = match (a.gm, &a.script) {
         (Gm::Scripted, Some(path)) => {
             let text = std::fs::read_to_string(path)
@@ -298,53 +320,71 @@ fn play(a: Play, authority: Option<&Path>) -> Result<bool, String> {
 }
 
 fn run(cli: Cli) -> Result<bool, String> {
-    let authority = cli.authority.as_deref();
+    let reading = &cli.reading;
     match cli.command {
         Command::Check {
             vault,
             limit,
             strict,
-        } => check(&open(&vault, authority)?, limit, strict),
+        } => check(&open(&vault, reading)?, limit, strict),
         Command::Search {
             vault,
             query,
             history,
             limit,
         } => {
-            let vault = open(&vault, authority)?;
+            let vault = open(&vault, reading)?;
             let hits = if history {
                 vault.search_history(&query, limit)
             } else {
                 vault.search(&query, limit)
             };
-            for n in &hits {
-                println!("[{}] {}  ({})", n.authority, n.path, n.basis);
+            let show = |n: &&Note| {
+                println!("[{}] {}  ({})", n.standing(), n.path, n.basis);
                 if !n.withheld.is_empty() {
-                    println!("    has sections that are not in force; they are not used as rules");
+                    println!("    has parts that are not in force; they are not used as rules");
+                }
+            };
+            hits.iter().for_each(show);
+            println!("{} note(s)", hits.len());
+            if !history {
+                let more = vault.search_reference(&query, limit);
+                if !more.is_empty() {
+                    println!("\nReference material (not rules):");
+                    more.iter().for_each(show);
+                    println!("{} note(s)", more.len());
                 }
             }
-            println!("{} note(s)", hits.len());
             Ok(true)
         }
         Command::Authority { vault } => {
-            let vault = open(&vault, authority)?;
-            println!("path,line,section,authority,used,basis");
+            let vault = open(&vault, reading)?;
+            println!("path,first_line,last_line,section,authority,used,basis");
             for n in &vault.book.notes {
-                let mut rows = vec![(1, "(whole note)", n.authority, n.active(), n.basis.as_str())];
+                let mut rows = vec![(
+                    1,
+                    None,
+                    "(whole note)",
+                    n.authority,
+                    n.active(),
+                    n.basis.as_str(),
+                )];
                 // A section is used only if its note is too.
                 rows.extend(n.passages.iter().map(|p| {
                     (
                         p.line,
+                        Some(p.end),
                         p.heading.as_str(),
                         p.authority,
                         p.included && n.active(),
                         p.basis.as_str(),
                     )
                 }));
-                for (line, section, class, used, basis) in rows {
+                for (line, end, section, class, used, basis) in rows {
                     let row = [
                         n.path.clone(),
                         line.to_string(),
+                        end.map(|e| e.to_string()).unwrap_or_default(),
                         section.into(),
                         class.to_string(),
                         if used { "yes" } else { "no" }.into(),
@@ -358,8 +398,26 @@ fn run(cli: Cli) -> Result<bool, String> {
             }
             Ok(true)
         }
+        Command::Coverage { vault } => {
+            let engine = Engine::new(open(&vault, reading)?.book, Dice::seeded(0));
+            println!("path,line,section,authority,definitions");
+            for s in integrity::rule_sections(&engine) {
+                let row = [
+                    s.path,
+                    s.line.to_string(),
+                    s.section,
+                    s.authority.to_string(),
+                    s.mapped_by.join("; "),
+                ];
+                println!(
+                    "{}",
+                    row.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",")
+                );
+            }
+            Ok(true)
+        }
         Command::Links { vault } => {
-            let vault = open(&vault, authority)?;
+            let vault = open(&vault, reading)?;
             println!(
                 "source,source_authority,line,link,unresolved_target,classification,candidates"
             );
@@ -381,8 +439,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(true)
         }
         Command::Identify { vault, action } => {
-            let found =
-                Engine::new(open(&vault, authority)?.book, Dice::seeded(0)).identify(&action);
+            let found = Engine::new(open(&vault, reading)?.book, Dice::seeded(0)).identify(&action);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?
@@ -412,7 +469,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             json,
         } => {
             let seed = seed_or_clock(seed);
-            let mut engine = Engine::new(open(&vault, authority)?.book, Dice::seeded(seed));
+            let mut engine = Engine::new(open(&vault, reading)?.book, Dice::seeded(seed));
             let r = engine.resolve(ActionRequest {
                 mechanic,
                 actor,
@@ -430,7 +487,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             }
             Ok(true)
         }
-        Command::Play(a) => play(a, authority),
+        Command::Play(a) => play(a, reading),
     }
 }
 

@@ -1,5 +1,4 @@
 ---
-status: active
 id: opposed-check
 type: mechanic
 mechanic:
@@ -16,6 +15,8 @@ mechanic:
         - degree_b = max(4 * (b == 1), (b <= goal_b) + (b <= floor(goal_b / 2)) + (b <= floor(goal_b / 5)))
         - actor.won = degree_a > 0 and (degree_a > degree_b or (degree_a == degree_b and goal_a - a > goal_b - b))
         - target.won = degree_b > 0 and (degree_b > degree_a or (degree_a == degree_b and goal_b - b > goal_a - a))
+source:
+  - {path: "Rules and Mechanics/Resolution.md", section: "Before the roll", quote: "A successful opposed action must strictly win the opposition (category, then signed margin); a tie preserves status quo"}
+  - {path: "Rules and Mechanics/Resolution.md", section: "Before the roll", quote: "an opposed side's signed margin is M = T − r"}
 ---
-Source: Cindrix TTRPG Foundation, `Rules and Mechanics/Resolution.md` at commit 28c08fc, "Before the roll" step 4 with the signed margin M = T - r (CF-307), and R06.
 Degree is compared first, then margin. A side that fails never wins. Equal margins are a tie and the status quo stands.

@@ -1,7 +1,7 @@
-//! Checks the transcribed Foundation procedures in `fixtures/foundation-resolution`.
+//! Checks the executable definitions in `adapters/foundation/mappings`.
 //!
 //! Origin of the expected values: every number asserted here is printed in `Rules and
-//! Mechanics/Resolution.md` at Foundation commit 28c08fc, or follows from a sentence there that the
+//! Mechanics/Resolution.md` at Foundation commit 28c08fc (unchanged in d369437), or follows from a sentence there that the
 //! test names. None was taken from this engine, the Python prototype or Codex. The definitions under
 //! test are this project's transcription, so these tests show that the transcription and the engine
 //! reproduce the numbers. They do not show compatibility with the rest of the Foundation.
@@ -10,22 +10,21 @@
 //! definition; the GM's judgement of routine and impossible actions; Advanced and Simulation penalty
 //! rules; parallel work, danger trackers and stages; and every rule outside `Resolution.md`.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+mod common;
 
-use devlab_contracts::{ActionRequest, DiceRoll, Disposition, Resolution};
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
+
+use devlab_contracts::{ActionRequest, DiceRoll, Disposition, Resolution, RuleBook};
 use devlab_knowledge::Vault;
 use devlab_mechanics::{Dice, Engine};
 use devlab_testing::integrity;
 use serde_json::json;
 
-fn vault(name: &str) -> Vault {
-    Vault::open(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../fixtures")
-            .join(name),
-    )
-    .unwrap()
+/// Reading the vault again for each roll would be slow.
+fn book() -> Arc<RuleBook> {
+    static BOOK: LazyLock<Arc<RuleBook>> = LazyLock::new(|| common::foundation().book);
+    BOOK.clone()
 }
 
 fn engine(rolls: impl IntoIterator<Item = (u32, u32)>) -> Engine {
@@ -34,7 +33,7 @@ fn engine(rolls: impl IntoIterator<Item = (u32, u32)>) -> Engine {
         rolls: vec![n],
         total: n,
     });
-    Engine::new(vault("foundation-resolution").book, Dice::replay(dice))
+    Engine::new(book(), Dice::replay(dice))
 }
 
 fn set(e: &mut Engine, who: &str, values: &[(&str, i32)]) {
@@ -344,9 +343,9 @@ fn opposed_checks_reproduce_the_printed_table() {
 
 #[test]
 fn both_vaults_hold_the_same_ladder() {
-    // Two copies of the D100 rule exist as test data. They must never drift into rival versions.
-    let [a, b] = ["foundation-resolution", "synthetic-vault"]
-        .map(|v| vault(v).book.get("d100-resolution").unwrap().meta["resolution"].clone());
+    let sample = Vault::open(&common::repository().join("fixtures/synthetic-vault")).unwrap();
+    let [a, b] =
+        [sample.book, book()].map(|v| v.get("d100-resolution").unwrap().meta["resolution"].clone());
     assert_eq!(a, b);
 }
 

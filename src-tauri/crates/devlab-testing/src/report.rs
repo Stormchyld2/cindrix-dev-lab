@@ -233,7 +233,12 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
                     join(
                         r.modifiers
                             .iter()
-                            .map(|m| format!("{} {:+}", m.rule, m.value))
+                            .map(|m| match &m.dropped {
+                                Some(why) => {
+                                    format!("{} {:+} (not counted: {why})", m.rule, m.value)
+                                }
+                                None => format!("{} {:+}", m.rule, m.value),
+                            })
                             .collect(),
                         ", ",
                     ),
@@ -299,6 +304,33 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
         Status::Contradiction,
         Status::Error,
     ];
+    let idle: Vec<_> = identity
+        .iter()
+        .flat_map(|i| &i.definitions)
+        .filter(|d| !cover.contains_key(d.rule.as_str()))
+        .map(|d| [d.rule.clone(), d.path.clone()])
+        .collect();
+    let sources: Vec<_> = identity
+        .iter()
+        .flat_map(|i| &i.definitions)
+        .map(|d| {
+            let from: Vec<_> = d
+                .sources
+                .iter()
+                .map(|s| format!("{}, {} (line {})", s.path, s.section, s.line))
+                .collect();
+            [
+                d.rule.clone(),
+                d.authority.to_string(),
+                if from.is_empty() {
+                    d.path.clone()
+                } else {
+                    from.join("; ")
+                },
+                d.digest.clone(),
+            ]
+        })
+        .collect();
     let cover_rows = cover
         .into_iter()
         .map(|(rule, counts)| {
@@ -317,6 +349,18 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
             ["Seed".into(), i.seed.to_string()],
             ["GM".into(), i.provider.clone()],
             ["Vault fingerprint".into(), i.vault.clone()],
+            [
+                "Vault commit".into(),
+                i.revision.clone().unwrap_or_else(|| "none found".into()),
+            ],
+            [
+                "Optional modules on".into(),
+                if i.modules.is_empty() {
+                    "none".into()
+                } else {
+                    i.modules.join(", ")
+                },
+            ],
             ["Note authority".into(), i.authority.clone()],
             ["Engine".into(), i.engine.clone()],
             ["Dice".into(), i.rng.clone()],
@@ -473,6 +517,16 @@ pub fn render(events: &[Event], checks: &[Issue], problems: &[Issue]) -> String 
             ],
             cover_rows,
         ),
+    );
+    section(
+        "Rules this run never evaluated",
+        "Nothing in this run says anything about these.",
+        table(["Rule", "File"], idle),
+    );
+    section(
+        "Where the rules came from",
+        "The text behind each definition, and a digest that changes when the definition does.",
+        table(["Rule", "Authority", "Text", "Digest"], sources),
     );
     section(
         "Resolution log",

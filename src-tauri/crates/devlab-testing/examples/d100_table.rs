@@ -4,14 +4,23 @@
 use std::path::PathBuf;
 
 use devlab_contracts::{ActionRequest, DiceRoll};
-use devlab_knowledge::Vault;
+use devlab_knowledge::{Options, Vault};
 use devlab_mechanics::{Dice, Engine};
 use serde_json::json;
 
 fn main() {
-    let root =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/foundation-resolution");
-    let book = Vault::open(&root).expect("the fixture vault").book;
+    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let foundation = std::env::args_os().nth(1).expect("the Foundation folder");
+    let options = Options {
+        layers: vec![
+            repository.join("adapters/foundation/mappings"),
+            repository.join("fixtures/foundation-play"),
+        ],
+        ..Default::default()
+    };
+    let book = Vault::open_options(foundation.as_ref(), options)
+        .expect("the Foundation")
+        .book;
     let check = |base: i32, roll: u32, params: &[(&str, &str)]| {
         let mut e = Engine::new(
             book.clone(),

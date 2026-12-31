@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use devlab_contracts::{
     ActionRequest, CoverageStatus as Status, DiceRoll, Disposition, Event, Origin, Resolution,
 };
-use devlab_intelligence::{Provider, Reply};
+use devlab_intelligence::{Provider, Reply, Scripted};
 use devlab_knowledge::Vault;
 use devlab_mechanics::{Dice, Engine};
 use devlab_testing::{integrity, report, session::Session};
@@ -45,6 +45,9 @@ fn act(e: &mut Engine, mechanic: &str, target: &str, params: &[(&str, &str)]) ->
 
 fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
     let dir = tempfile::tempdir().unwrap();
+    // This vault states that its notes set their own standing.
+    let own = r#"{"name": "test", "note_status": true, "paths": []}"#;
+    fs::write(dir.path().join("authority.json"), own).unwrap();
     for (name, front) in files {
         let status = if front.contains("status:") {
             ""
@@ -418,4 +421,221 @@ fn play_stops_when_evidence_cannot_be_saved() {
     )
     .unwrap();
     assert!(s.play("I shoot").unwrap_err().contains("disk full"));
+}
+
+const STACK: (&str, &str) = (
+    "Stack.md",
+    "id: stack\ntype: stacking\nstacking: {categories: {wound: worst, fear: sum}, infeasible_below: -40, cap: -30}",
+);
+const TRY: (&str, &str) = (
+    "Try.md",
+    "id: try\ntype: mechanic\nmechanic: {triggers: try, stacking: Stack, effects: {do: actor.hp = modifiers}}",
+);
+
+fn condition(name: &str, rest: &str) -> (String, String) {
+    (
+        format!("{name}.md"),
+        format!("id: {name}\ntype: condition\ncondition: {{when: true, {rest}}}"),
+    )
+}
+
+/// Runs `try` with these conditions in force. Returns the result, and the total that was used.
+fn stacked(conditions: &[(&str, &str)], mechanic: (&str, &str)) -> (Resolution, i64) {
+    let made: Vec<_> = conditions.iter().map(|(n, r)| condition(n, r)).collect();
+    let mut files = vec![VEGA, STACK, mechanic];
+    files.extend(made.iter().map(|(n, t)| (n.as_str(), t.as_str())));
+    let (_d, v) = vault(&files);
+    let mut e = Engine::new(v.book.clone(), Dice::seeded(0));
+    let r = act(&mut e, "try", "", &[]);
+    let total = e.state["vega"]["hp"].as_i64().unwrap();
+    (r, total)
+}
+
+#[test]
+fn one_source_counts_once_and_only_the_worst_of_its_kind() {
+    let dropped = |r: &Resolution| -> Vec<String> {
+        let gone = r.modifiers.iter().filter(|m| m.dropped.is_some());
+        gone.map(|m| m.rule.clone()).collect()
+    };
+    let (r, total) = stacked(
+        &[
+            ("arm", "modifier: -10, category: wound"),
+            ("leg", "modifier: -20, category: wound"),
+            ("dread", "modifier: -5, category: fear"),
+            ("dreadful", "modifier: -5, category: fear, owner: dread"),
+        ],
+        TRY,
+    );
+    assert_eq!(
+        (total, dropped(&r)),
+        (-25, vec!["arm".into(), "dreadful".to_string()])
+    );
+
+    // Without a stacking rule each source is still counted once.
+    let plain = (
+        TRY.0,
+        "id: try\ntype: mechanic\nmechanic: {triggers: try, effects: {do: actor.hp = modifiers}}",
+    );
+    let two = [
+        ("a", "modifier: -5, owner: fog"),
+        ("b", "modifier: -5, owner: \"[[Fog]]\""),
+        ("c", "modifier: -5"),
+    ];
+    assert_eq!(stacked(&two, plain).1, -10);
+
+    // The cap holds, and past the limit nothing is rolled or changed.
+    let sum = |a, b| {
+        let (a, b) = (
+            format!("modifier: {a}, category: fear"),
+            format!("modifier: {b}, category: fear"),
+        );
+        let (r, total) = stacked(&[("a", &a), ("b", &b)], TRY);
+        (r.disposition, total)
+    };
+    assert_eq!(sum(-20, -20), (Disposition::Resolved, -30));
+    assert_eq!(sum(-20, -21), (Disposition::Blocked, 5));
+}
+
+#[test]
+fn modifiers_the_rules_do_not_settle_stop_the_action() {
+    // One source with two values.
+    let (r, hp) = stacked(
+        &[
+            ("a", "modifier: -5, category: fear, owner: fog"),
+            ("b", "modifier: -10, category: fear, owner: fog"),
+        ],
+        TRY,
+    );
+    assert_eq!((r.disposition, hp), (Disposition::Unresolved, 5));
+    assert!(
+        r.reason.contains("for the same source (fog)"),
+        "{}",
+        r.reason
+    );
+    // A kind of modifier that the stacking rule does not mention, or none at all.
+    for rest in ["modifier: -5, category: luck", "modifier: -5"] {
+        let (r, hp) = stacked(&[("a", rest)], TRY);
+        assert_eq!((r.disposition, hp), (Disposition::Unresolved, 5));
+        assert!(r.reason.contains("does not say how a"), "{}", r.reason);
+    }
+    // The stacking rule is missing.
+    let lost = (
+        TRY.0,
+        "id: try\ntype: mechanic\nmechanic: {triggers: try, stacking: Lost}",
+    );
+    assert_eq!(stacked(&[], lost).0.disposition, Disposition::Unresolved);
+}
+
+#[test]
+fn what_a_rule_relies_on_must_itself_be_able_to_run() {
+    let (_d, v) = vault(&[
+        VEGA,
+        (
+            "A.md",
+            "id: a\ntype: mechanic\nmechanic: {triggers: a, expects: B}",
+        ),
+        (
+            "B.md",
+            "id: b\ntype: mechanic\nmechanic: {triggers: b, expects: Lost}",
+        ),
+    ]);
+    let r = act(
+        &mut Engine::new(v.book.clone(), Dice::seeded(0)),
+        "a",
+        "",
+        &[],
+    );
+    assert_eq!(r.disposition, Disposition::Unresolved);
+    assert!(r.reason.contains("'Lost'"), "{}", r.reason);
+}
+
+#[test]
+fn integrity_check_finds_collisions_and_holes() {
+    let kinds = |files: &[(&str, &str)]| {
+        let (_d, v) = vault(files);
+        let found = integrity::check(&Engine::new(v.book.clone(), Dice::seeded(0)));
+        found
+            .into_iter()
+            .map(|i| format!("{}: {}", i.kind, i.detail))
+            .collect::<Vec<_>>()
+    };
+    let ladder = |outcomes: &str| {
+        format!(
+            "id: d\ntype: resolution\nresolution: {{roll: 1d20, clamp: [2, 19], outcomes: [{outcomes}]}}"
+        )
+    };
+    let hit = "{name: hit, when: roll < goal, success: true}";
+    let miss = "{name: miss, when: roll >= goal, success: false}";
+    let dead = "{name: fumble, when: roll > 20, success: false}";
+    assert!(kinds(&[("D.md", &ladder(&format!("{hit}, {miss}")))]).is_empty());
+    assert_eq!(
+        kinds(&[("D.md", &ladder(&format!("{hit}, {dead}")))]),
+        [
+            "ladder: 189 combination(s) of target and roll have no outcome, first a roll of 2 against 2",
+            "ladder: no roll can give \"fumble\""
+        ]
+    );
+    let good = ladder(&format!("{hit}, {miss}"));
+    let found = kinds(&[
+        VEGA,
+        STACK,
+        ("D.md", &good),
+        (
+            "A.md",
+            "id: a\ntype: mechanic\nmechanic: {triggers: [leap, hop], expects: B, stacking: Stack}",
+        ),
+        (
+            "B.md",
+            "id: b\ntype: mechanic\nmechanic: {triggers: Leap, expects: A, resolution: D, target: 5, effects: [{outcome: always}, {outcome: critical}]}",
+        ),
+        ("X.md", "id: x\ntype: exemption\nexemption: {covers: hop}"),
+        (
+            "F.md",
+            "id: f\ntype: condition\ncondition: {when: true, modifier: -5, owner: fog}",
+        ),
+        (
+            "G.md",
+            "id: g\ntype: condition\ncondition: {when: true, modifier: -9, owner: Fog}",
+        ),
+    ]);
+    for want in [
+        "trigger collision: \"leap\" calls for A and B",
+        "trigger collision: \"hop\" calls for A and X",
+        "circular dependency: it relies on itself",
+        "unknown outcome: an effect waits for \"critical\"",
+        "modifier source with two values: \"fog\" is worth F (-5) and G (-9)",
+        "missing dependency: Stack does not say how F",
+    ] {
+        assert!(
+            found.iter().any(|f| f.starts_with(want)),
+            "{want}\n{found:#?}"
+        );
+    }
+}
+
+#[test]
+fn a_scenario_setting_that_cannot_be_read_is_an_error() {
+    let start = |extra: &str| {
+        let scenario = format!("id: s\ntype: scenario\nscenario: {{player: vega, {extra}}}");
+        let hit =
+            "id: hit\ntype: mechanic\nmechanic: {triggers: hit, effects: {do: actor.hp -= 1}}";
+        let (_d, v) = vault(&[VEGA, ("S.md", &scenario), ("Hit.md", hit)]);
+        let mut gm = Scripted::from_json(r#"{"decisions": []}"#).unwrap();
+        let s = Session::new(&v, "s", &mut gm, 0, Dice::seeded(0), Box::new(|_| Ok(())));
+        s.map(|s| s.scenario.end_when.len())
+    };
+    // One entry may be written without a list, as everywhere else.
+    assert_eq!(start("end_when: {when: vega.hp < 1, result: over}"), Ok(1));
+    assert_eq!(
+        start("end_when: [{when: vega.hp < 1, result: over}]"),
+        Ok(1)
+    );
+    for bad in [
+        "end_when: soon",
+        "opponent_params: [1]",
+        "opponent_params: {aim: [1]}",
+        "opponent_params: careful",
+    ] {
+        assert!(start(bad).is_err(), "{bad}");
+    }
 }

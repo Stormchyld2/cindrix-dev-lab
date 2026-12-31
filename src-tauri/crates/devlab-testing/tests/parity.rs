@@ -53,6 +53,8 @@ fn slim(r: &Resolution) -> Value {
     let mut v = serde_json::to_value(r).unwrap();
     let o = v.as_object_mut().unwrap();
     o.remove("reason");
+    // The prototype did not record which text a rule came from. Everything else is compared.
+    o.remove("provenance");
     o.insert(
         "coverage".into(),
         r.coverage
