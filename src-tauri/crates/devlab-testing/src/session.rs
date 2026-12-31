@@ -473,9 +473,8 @@ impl<'a> Session<'a> {
                 .map(|m| format!("{} (\"{}\")", m.rule, m.words))
                 .collect::<Vec<_>>()
                 .join(" and ");
-            let why = format!(
-                "the action calls for more than one mechanic: {list}. Take them one at a time"
-            );
+            let why =
+                format!("the action holds more than one act: {list}. Take them one at a time");
             (
                 Origin::EngineDeficiency,
                 format!("[NOT VERIFIED] {why}"),

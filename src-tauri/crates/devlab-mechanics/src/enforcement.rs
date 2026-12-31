@@ -57,17 +57,13 @@ const HEDGES: [&str; 25] = [
 ];
 
 /// Words that may lead up to a listed word while the player is still plainly doing it, as in "I
-/// quickly try to grab". They must match exactly.
-const LEADS: [&str; 34] = [
+/// quickly try to grab". They must match exactly. "We" is left out: one action is one actor's.
+const LEADS: [&str; 29] = [
     "i",
     "im",
     "ill",
     "ive",
     "am",
-    "we",
-    "were",
-    "well",
-    "weve",
     "are",
     "will",
     "going",
@@ -85,7 +81,6 @@ const LEADS: [&str; 34] = [
     "making",
     "have",
     "do",
-    "lets",
     "to",
     "at",
     "on",
@@ -115,29 +110,10 @@ const PLAIN: [&str; 14] = [
 
 /// Words that may follow a listed word and point at what the action is done to or with. Words of
 /// place such as "past", "near" and "over" are left out on purpose: they can turn a hit into a miss.
-const OBJECTS: [&str; 22] = [
-    "i",
-    "my",
-    "our",
-    "your",
-    "his",
-    "her",
-    "its",
-    "their",
-    "it",
-    "him",
-    "them",
-    "me",
-    "us",
-    "this",
-    "that",
-    "myself",
-    "ourselves",
-    "at",
-    "to",
-    "on",
-    "with",
-    "up",
+/// So are "them" and "us", which can mean more than one target.
+const OBJECTS: [&str; 19] = [
+    "i", "my", "our", "your", "his", "her", "its", "their", "it", "him", "me", "this", "that",
+    "myself", "at", "to", "on", "with", "up",
 ];
 
 /// Words after which a past form tells what happened to the player, or what is already over.
@@ -186,6 +162,15 @@ fn words(text: &str) -> Vec<String> {
     let text = text.to_lowercase().replace(['\'', '’'], "");
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// The same words as [`words`] gives, with their apostrophes, to tell "the drone's" from "the drones".
+fn spoken(text: &str) -> Vec<String> {
+    let text = text.to_lowercase().replace('’', "'");
+    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| w.chars().any(char::is_alphanumeric))
         .map(String::from)
         .collect()
 }
@@ -360,24 +345,35 @@ impl Engine {
                 .any(|(other, (x, y))| *other != id && *x <= a && b <= *y && y - x > b - a)
         };
         for (id, c) in &candidates {
-            let best = hits
+            // Each separate place that names the rule is an act of its own, so "I shoot it and shoot it"
+            // is two. Phrases that share a word are one act said once: the longest is kept.
+            let mut spots: Vec<(usize, usize)> = hits
                 .iter()
                 .filter(|(h, s)| *h == id && !inside(id, *s))
-                .max_by_key(|(_, (a, b))| b - a);
-            match best {
-                Some((_, (a, b))) => found.mandatory.push(Match {
+                .map(|(_, s)| *s)
+                .collect();
+            spots.sort_by_key(|(a, b)| (std::cmp::Reverse(b - a), *a));
+            let mut acts: Vec<(usize, usize)> = vec![];
+            for (a, b) in spots {
+                if acts.iter().all(|(x, y)| b <= *x || *y <= a) {
+                    acts.push((a, b));
+                }
+            }
+            acts.sort_unstable();
+            match acts[..] {
+                [_, ..] => found.mandatory.extend(acts.iter().map(|(a, b)| Match {
                     rule: id.clone(),
                     words: text[*a..*b].join(" "),
                     source: c.source.clone(),
                     not_executable: c.problem.as_ref().map(|p| p.1.clone()),
                     problem: c.problem.as_ref().map(|p| p.0),
-                }),
-                None if hits.iter().any(|(h, _)| *h == id) => found.ruled_out.push(Coverage {
+                })),
+                [] if hits.iter().any(|(h, _)| *h == id) => found.ruled_out.push(Coverage {
                     rule: id.clone(),
                     status: Status::NotApplicable,
                     reason: "its words appear only inside a longer match".into(),
                 }),
-                None => found.not_matched.push(id.clone()),
+                [] => found.not_matched.push(id.clone()),
             }
         }
         if found.mandatory.is_empty() {
@@ -518,14 +514,20 @@ impl Engine {
             .collect();
         for (i, word) in text.iter().enumerate().filter(|(i, _)| outside(*i)) {
             let w = word.as_str();
-            let known = PLAIN.contains(&w)
-                || JOINERS.contains(&w)
-                || within(i, &mentions)
+            let known = JOINERS.contains(&w)
                 || match first(i) {
-                    // Nothing in this part calls for a rule, so it may be an act of its own.
-                    None => false,
-                    Some(hit) if i < hit => LEADS.contains(&w),
-                    Some(_) => OBJECTS.contains(&w) || within(i, &things),
+                    // Nothing in this part calls for a rule, so it may be an act of its own, or the
+                    // same act once more: "and again".
+                    None => PLAIN.contains(&w) && (0..i).all(outside),
+                    Some(hit) if i < hit => {
+                        PLAIN.contains(&w) || LEADS.contains(&w) || within(i, &mentions)
+                    }
+                    Some(_) => {
+                        PLAIN.contains(&w)
+                            || OBJECTS.contains(&w)
+                            || within(i, &mentions)
+                            || within(i, &things)
+                    }
                 };
             if !known {
                 // A part of its own is named whole.
@@ -541,6 +543,41 @@ impl Engine {
                     "the action says \"{what}\", but the engine does not know what \"{w}\" adds to it, and it will not carry out only the part it knows"
                 ));
             }
+        }
+        // One act has one target. The GM names it, so an action that names more must not reach the GM.
+        let spoken = spoken(action);
+        let mut targets: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for (_, note) in self.book.active_of("entity") {
+            for (a, b) in names(note).iter().flat_map(|n| spans(text, n)) {
+                let last = &text[b - 1];
+                let named = names(note).iter().any(|n| words(n).last() == Some(last));
+                if !named && !spoken[b - 1].ends_with("'s") {
+                    return Some(format!(
+                        "\"{}\" may be more than one target, and an action has one",
+                        text[a..b].join(" ")
+                    ));
+                }
+                let seen = targets.entry(&note.path).or_insert((a, b));
+                if b - a > seen.1 - seen.0 {
+                    *seen = (a, b);
+                }
+            }
+        }
+        // "Guard dog" also contains "guard".
+        let named: Vec<String> = targets
+            .values()
+            .filter(|(a, b)| {
+                !targets
+                    .values()
+                    .any(|(x, y)| x <= a && b <= y && y - x > b - a)
+            })
+            .map(|(a, b)| text[*a..*b].join(" "))
+            .collect();
+        if named.len() > 1 {
+            return Some(format!(
+                "the action names more than one target ({}), and an action has one",
+                named.join(", ")
+            ));
         }
         // "I shoot" is an act. "I am shot" is not.
         for (_, (a, _)) in hits {
@@ -724,7 +761,13 @@ mod tests {
 
     #[test]
     fn parts_line_up_with_words() {
-        for text in ["I shoot, then run. Go!", "", "a-b 'c' (d) 3.5; e and f"] {
+        for text in [
+            "I shoot, then run. Go!",
+            "",
+            "a-b 'c' (d) 3.5; e and f",
+            "the drone's ' '' 'n’ drones'",
+        ] {
+            assert_eq!(spoken(text).len(), words(text).len(), "{text}");
             assert_eq!(parts(text).len(), words(text).len(), "{text}");
         }
     }

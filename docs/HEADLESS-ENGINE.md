@@ -81,7 +81,7 @@ The engine runs only written definitions and never derives one from prose. A def
 
 ## How a ruling is enforced
 1. The engine finds the mandatory mechanic from the player's words, before the GM is asked.
-2. It stops there if the rule has no definition, if a definition is faulty, if the action needs two mechanics, or if the wording is negated, conditional, a question, about someone else, or close to a different rule's word. It also stops if any part or word of the action is unknown to it. An action is carried out whole or not at all.
+2. It stops there if the rule has no definition, if a definition is faulty, if the action needs two mechanics, or if the wording is negated, conditional, a question, about someone else, or close to a different rule's word. It also stops if any part or word of the action is unknown to it. An action is one act, by one actor, on one target. It is carried out whole or not at all, so "I shoot the drone and shoot the drone" is refused.
 3. Otherwise the GM rules. The engine refuses a ruling that skips, swaps or stretches a mechanic. "No rule needed" must match an `exemption` that covers the whole action.
 4. A refused ruling gets one retry. After that nothing happens and the report says INCOMPLETE.
 5. If nothing matched, the action is unresolved. The GM may suggest a gap, which the report lists as unconfirmed.
@@ -135,7 +135,7 @@ This checks that the text is there, not that the definition reads it correctly. 
 - The tests and the scripted demo run on Linux and on a hosted Windows runner in CI, and on Linux with the minimum Rust version, 1.88. No one has used it on a real Windows machine.
 
 ## Limits
-The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-29.
+The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-30.
 
 - Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt, another time, a likely misspelling, or any word it does not know, as in "I hesitate to shoot" or "I shoot past it". It leaves an unlisted synonym unresolved. The cost is that many ordinary wordings have to be rephrased, or their words listed under `triggers` or `mentions`. "I draw my pistol and shoot" is refused, because no rule covers drawing.
 - 165 passages of Foundation are withheld because nothing settles their status.

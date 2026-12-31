@@ -301,6 +301,99 @@ fn two_mandatory_mechanics_are_refused_rather_than_one_being_dropped() {
 }
 
 #[test]
+fn the_same_act_named_twice_is_two_acts() {
+    // Nothing here is unknown to the engine, and only one mechanic is involved. Carrying out one act
+    // would drop the other in silence.
+    for action in [
+        "I shoot the drone and shoot the drone",
+        "I shoot the drone. I shoot the drone.",
+        "I shoot the drone, then I fire at it",
+        "I shoot and shoot",
+        "I open fire, shooting the drone",
+        "I hack the door and repair the door",
+        "I patch my arm and bandage the wound",
+    ] {
+        let p = play(action, vec![]);
+        assert_eq!(
+            (p.asked, p.origins()),
+            (0, vec![Origin::EngineDeficiency]),
+            "{action}: {:?}",
+            p.lines
+        );
+        nothing_happened(&p, action);
+        let found = finding(&sample(), action);
+        assert_eq!(found.mandatory.len(), 2, "{action}");
+        assert_eq!(found.mandatory[0].rule, found.mandatory[1].rule, "{action}");
+        // Asked directly, no ruling is acceptable either.
+        let e = Engine::new(sample().book, Dice::seeded(0));
+        let id = found.mandatory[0].rule.clone();
+        for r in [
+            no_rule(),
+            ruling("resolve", &id, ""),
+            ruling("rule_gap", "", "x"),
+        ] {
+            let d = serde_json::from_value(r).unwrap();
+            assert!(e.judge(&found, &d).is_err(), "{action}");
+        }
+    }
+    // Overlapping phrases for one act are still one act.
+    for action in ["I open fire", "I lay down suppressing fire"] {
+        assert_eq!(finding(&sample(), action).mandatory.len(), 1, "{action}");
+    }
+}
+
+#[test]
+fn an_action_has_one_actor_and_one_target() {
+    let turret = "---\nid: turret\ntype: entity\naliases: [Gun Turret]\nstats: {hp: 5, max_hp: 5, armor: 0}\n---\n";
+    let dog = "---\nid: drone-dock\ntitle: Drone Dock\ntype: entity\nstats: {hp: 5, max_hp: 5, armor: 0}\n---\n";
+    let (_d, v) = with(&[("Turret.md", turret), ("Dock.md", dog)]);
+    for action in [
+        "I shoot the drone and the turret",
+        "I shoot the drone, the turret",
+        "I shoot the drone with the turret",
+        "I shoot at the drone at the turret",
+        "I shoot the drone and shoot the turret",
+        "I shoot the drones",
+        "I shoot the drones'",
+        "I shoot them",
+        "We shoot the drone",
+        "I shoot the drone again and again",
+        "I shoot the drone twice",
+    ] {
+        let p = play_in(&v, action, vec![]);
+        assert_eq!(p.asked, 0, "{action}");
+        nothing_happened(&p, action);
+    }
+    for action in [
+        "I shoot the turret",
+        "I shoot the gun turret",
+        "I shoot the drone dock",
+        "I shoot the drone again",
+    ] {
+        let found = finding(&v, action);
+        assert_eq!(
+            found.conclusion,
+            Conclusion::Mandatory,
+            "{action}: {:?}",
+            found.uncertain
+        );
+    }
+}
+
+/// No ruling, no dice, no change, and a report that says so.
+fn nothing_happened(p: &Played, action: &str) {
+    let ran = |e: &Event| matches!(e, Event::Resolution { .. } | Event::Decision { .. });
+    assert!(p.unchanged() && !p.events.iter().any(ran), "{action}");
+    let r = p.report();
+    assert!(
+        r.contains("Actions mechanically verified | 0 of 1")
+            && (r.contains("**INCOMPLETE: part of this run failed")
+                || r.contains("**UNRESOLVED: the engine could not tell")),
+        "{action}: {r}"
+    );
+}
+
+#[test]
 fn a_required_rule_without_a_definition_stops_play() {
     let inventory = "---\nid: list\ntype: inventory\ninventory:\n  - {rule: Grapple, triggers: [grab, wrestle], source: 'p. 12'}\n---\n";
     let prose = "---\nid: grapple\ntype: mechanic\n---\nGrab someone.";

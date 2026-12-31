@@ -16,6 +16,7 @@ Initial supported ruleset: Cindrix TTRPG Foundation. Long-term compatibility: sy
 
 - [Headless engine: how to run it](docs/HEADLESS-ENGINE.md)
 - [Probability, feedback and paper workload assessment](docs/PROBABILITY-AND-WORKLOAD-ASSESSMENT.md)
+- [Owner decision: Dev Lab is consolidated into Codex, and standalone development is suspended](docs/decisions/2026-12-31-consolidate-dev-lab-into-codex.md)
 - [Owner decision: Dev Lab becomes a Codex workspace](docs/decisions/2026-12-31-dev-lab-as-codex-workspace.md)
 - [Dev Lab as a Codex workspace: assessment](docs/CODEX-WORKSPACE-ASSESSMENT.md)
 
