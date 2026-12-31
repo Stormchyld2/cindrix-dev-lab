@@ -10,7 +10,7 @@ Owner agreement 2026-12-26: overall product scope and feature catalogue directio
 | DL-03 | Probability, simulation and regression | Planned |
 | DL-04 | AI integration and interactive solo playtesting | Partly implemented, headless, in review. Never run with a real model |
 | DL-05 | Automated playtesting and consolidated reporting | Planned. A single-run report exists; no automated playtesting |
-| DL-06 | Native Windows validation and acceptance | Planned |
+| DL-06 | Native Windows validation and acceptance | Planned. The headless tests run on a hosted Windows runner; no desktop build, packaging or acceptance |
 
 | Release | Scope |
 |---|---|
@@ -27,7 +27,7 @@ This section describes the `dev/rust-engine` branch, which is awaiting owner rev
 
 | Label | Meaning here |
 |---|---|
-| Implemented | Real code runs and automated tests exercise it. It does not mean complete, accepted or proven on Windows |
+| Implemented | Real code runs and automated tests exercise it. It does not mean complete or accepted. Since 2026-12-31 the tests also run on Windows in CI |
 | Partial | Some of the described behaviour is implemented; the missing part is named |
 | Scaffolding | Structure that exists so later work can attach to it |
 | Mocked | A stand-in used in place of the real thing |
@@ -42,8 +42,8 @@ Components are those in CORE-AND-PLUGIN-ARCHITECTURE.md, sections 1 and 9.
 | AI Gamemaster | Partial | Turn loop, ruling validation, one retry, rule-gap findings, narration step, terminal play | Any run with a real model, NPC dialogue and behaviour, memory beyond four recent turns, campaigns |
 | Game simulator | Proposed | Nothing. Scenario opponents repeat one fixed mechanic, which is not a simulator | AI players, procedural players, batches, hybrid mode |
 | Mechanical engine | Partial | Seeded dice, formula language, outcome ladders, prerequisites, costs, conditions, effects, all-or-nothing state changes | Initiative, durations, random tables, retries, pushes, combined skills, advancement; caps on engine-applied conditions; every Foundation mapping. Opposed checks, one penalty cap and progress tracking can be written as definitions and exist only as test data |
-| Mechanical enforcement | Partial | The engine identifies mandatory mechanics from the player's words, refuses GM rulings that disagree, requires a written exemption for "no rule needed", stops on missing definitions, and records all of it per turn | Inventory built automatically from source text (today it is written by hand), triggered follow-ups, modules and precedence, checks on parameters (RE-03), understanding of wording that no trigger lists (RE-12) |
-| Knowledge engine | Partial | Markdown index, frontmatter, links, keyword search, fingerprint, broken-link inventory, authority classification from declared conventions | JSON and YAML files, backlinks, refresh, game profiles, passage-level authority (RE-14) |
+| Mechanical enforcement | Partial | The engine identifies mandatory mechanics from the player's words, refuses GM rulings that disagree, requires a written exemption for "no rule needed", stops on missing definitions, negation and ambiguity, puts every action in one of eight result classes, and states the limits of its coverage in every report | Inventory built automatically from source text (today it is written by hand), triggered follow-ups, modules and precedence, checks on parameters (RE-03), understanding of wording that no trigger lists (RE-12), more than one mechanic per action (RE-15) |
+| Knowledge engine | Partial | Markdown index, frontmatter, links, keyword search, fingerprint, broken-link inventory, authority classification of notes and sections that withholds whatever is not shown to be in force, with the reason for each | JSON and YAML files, backlinks, refresh, game profiles, separation of passages inside a mixed section (RE-17) |
 | Procedural engine | Proposed | Nothing | Weighted tables, oracles, behaviour profiles, utility scoring |
 | LLM provider interface | Partial | Provider trait, local chat-API adapter | Lorekeeper, prompt budgeting, cancellation, roles, diagnostics |
 | State management | Partial | In-memory sheets for one session | Saved sessions, checkpoints, campaigns, world state |
@@ -65,7 +65,7 @@ Of the 135 features in FEATURE-CATALOGUE.md, 38 have some code behind them and 9
 | DL-F11 | Partial | Keyword search used by the GM loop and the `search` command; no interface |
 | DL-F12 | Partial | Wikilinks and Markdown links; no backlinks |
 | DL-F14 | Partial | Uses a frontmatter `id`; falls back to the filename, which is not stable |
-| DL-F16 | Partial | Active, reference, proposed, unresolved, archived and superseded, from the note and from conventions the repository declares; provisional and marked passages are not separated (RE-14) |
+| DL-F16 | Partial | Active, provisional, reference, proposed, unresolved, archived and superseded, for notes and sections, with the reason (`authority` command). Mixed sections are withheld whole (RE-17) |
 | DL-F18 | Partial | Keyword match plus one link step; no budget (RE-08) |
 | DL-F19 | Partial | Cites note IDs that were actually supplied; no passage or line |
 | DL-F20 | Partial | Broken links with line and class (`links` command), ambiguous links, missing dependencies; not heading anchors, tables or entities in prose |
@@ -78,12 +78,12 @@ Of the 135 features in FEATURE-CATALOGUE.md, 38 have some code behind them and 9
 | DL-F43 | Partial | Dice, target, modifiers, coverage and changes; not every formula step |
 | DL-F54 | Partial | Scenario notes written by hand; no builder |
 | DL-F67 | Partial | Works with scripted decisions and a stand-in server; no real model tried |
-| DL-F68 | Partial | Stops on missing rules, unverifiable rulings and actions that need more than one mechanic; see RE-03 and RE-12 |
+| DL-F68 | Partial | Stops on missing rules, unverifiable rulings, negated or ambiguous actions and actions that need more than one mechanic; see RE-03 and RE-12 |
 | DL-F74 | Partial | Text in a terminal, no grid |
 | DL-F75 | Partial | Within one session only |
 | DL-F76 | Partial | Transcript in the report; no journal |
 | DL-F79 | Partial | Result line and coverage reasons; no plain-language explanation |
-| DL-F83 | Partial | From the engine and from the GM; a gap the GM reports still needs a person to confirm it (RE-12) |
+| DL-F83 | Partial | Gaps found by the engine are kept apart from unresolved actions, missing definitions, AI errors and engine limits. A gap the GM suggests is unconfirmed (RE-12) |
 | DL-F92 | Partial | Turn limit, reply size limit, ten-minute timeout; no total budget |
 | DL-F104 | Partial | Listed per run; no lasting register |
 | DL-F106 | Partial | Turn, trigger and rolls in the same report; no direct link |
@@ -109,35 +109,49 @@ Of the 135 features in FEATURE-CATALOGUE.md, 38 have some code behind them and 9
 All of these were copied by hand into test vaults. The engine did not load them from Foundation, and the owner has not approved them as a rule source. The list of ten was also made by hand. No claim of Foundation compatibility is made.
 
 ### Source authority of Foundation 28c08fc
-From `devlab check`. The classes come from sentences in Foundation's own README files and from `Development/CANON-RULE-LEVEL-INDEX.md`; `adapters/foundation/authority.json` holds each quoted sentence and the file it is in.
+From `devlab check` and `devlab authority`. The classes come from sentences in Foundation's own files and from `Development/CANON-RULE-LEVEL-INDEX.md`; `adapters/foundation/authority.json` holds each quoted sentence and the file it is in. The full list of 699 notes and 2,141 sections, each with its class, whether it is used and why, is [foundation-28c08fc-authority.csv](evidence/foundation-28c08fc-authority.csv).
 
-| Class | Notes | Used as rules | Meaning |
+| Class of note | Notes | Used as rules | Meaning |
 |---|---|---|---|
-| Active | 160 | Yes | Nothing in the repository marks the note otherwise. This includes 3 root documents, such as `AGENTS.md`, that are not game rules |
+| Active | 65 | Section by section, below | Listed in the rule-level index |
 | Reference | 328 | No | Current, but the repository says it owns no rules: registers, governance, templates, validation, derived player and publication text, five research files |
 | Proposed | 1 | No | "Nothing here is approved." |
+| Unresolved | 95 | No | Nothing that the profile knows of shows they are in force: character sheets and guides, GM tools and toolkit files, worldbuilding, adventure and art placeholders, README files, and `Chaos-Inspired World Dynamics.md`. They counted as active before this change |
 | Archived | 168 | No | "Archived material has no active authority." |
 | Superseded | 42 | No | In `Archive/Superseded Material` |
 | Total | 699 | | Archived and superseded together are the 210 notes under `Archive/` |
+
+| Section of an active note | Sections | Used as rules | Why |
+|---|---|---|---|
+| Approved | 1,598 | Yes | The index says Approved |
+| Provisional | 35 | Yes, marked as provisional | In force while its values are calibrated. Foundation keeps this apart from proposals (TM-009) |
+| Mixed | 294 | No | Contains passages of another status that cannot be cut out reliably (RE-17) |
+| Not in the index | 157 | No | The index lists operative sections down to level 3. Most of these are examples, acceptance records and judgment-call registers, which it leaves out on purpose |
+| Proposed | 37 | No | Not approved. One is also marked non-normative |
+| Approved as a record or example | 19 | No | The index marks them "non-normative; approves nothing" |
+| Superseded | 1 | No | |
+| Total | 2,141 | 1,633 used, 508 withheld | 62 of the 65 active notes have at least one withheld section |
+
+The index has 1,985 rows, and one, `CAN-021#6-open-decisions`, has no matching heading. The other 1,984 and the 157 unlisted sections make 2,141. The index describes itself as "self-verification output; not independent verification and not owner acceptance", so these classes are only as good as it is.
 
 ### Tests by origin of the expected values
 | Origin | Tests | Where |
 |---|---|---|
 | Transcribed from Foundation `Resolution.md` | 15 | `foundation_resolution.rs` (4), `foundation_procedures.rs` (10), the ladder test in `rules.rs` (1) |
 | Recorded from the Python prototype | 2 | `parity.rs` |
-| Owner's enforcement and authority requirements | 19 | `enforcement.rs` (13), `authority.rs` (6) |
-| Worked by hand from the synthetic rules, or from this engine's own design | 37 | The other 13 in `rules.rs`, 2 fixture guards in `foundation_procedures.rs`, 5 in `cli.rs`, and 17 unit tests inside the crates |
-| Total | 73 | |
+| Owner's enforcement and authority requirements, and the Atlas review | 33 | `enforcement.rs` (20), `authority.rs` (13) |
+| Worked by hand from the synthetic rules, or from this engine's own design | 39 | The other 13 in `rules.rs`, 2 fixture guards in `foundation_procedures.rs`, 5 in `cli.rs`, and 19 unit tests inside the crates |
+| Total | 89 | |
 
 Only the first row is evidence about Foundation, and only for the procedures it names.
 
 ### Open deficiencies
-RE-01 to RE-11 were found by reading and probing the code on 2026-12-30. RE-12 to RE-16 were found while correcting RE-01 and RE-02 on 2026-12-31. The original wording of a changed row is in commit 99b9513.
+RE-01 to RE-11 were found by reading and probing the code on 2026-12-30. RE-12 to RE-16 were found while correcting RE-01 and RE-02 on 2026-12-31. RE-17 and RE-18 were found while answering the Atlas review the same day. Earlier wordings of a changed row are in commits 99b9513 and 91d18a5. "Corrected" means changed and tested by the implementer. It does not mean verified by a reviewer or accepted by the owner.
 
 | ID | Status | Deficiency | Effect or what remains |
 |---|---|---|---|
-| RE-01 | Corrected 2026-12-31, awaiting review | A GM ruling of "no rule needed" was accepted without any check | The engine now needs a written exemption and refuses the ruling otherwise. What remains is in RE-03, RE-12 and RE-13 |
-| RE-02 | Corrected 2026-12-31, awaiting review | Authority was read only from a `status` field, which no Foundation note has | None of the 210 notes under Foundation `Archive/` is active, executable, or in ordinary search. What remains is in RE-14 |
+| RE-01 | Corrected 2026-12-31. Atlas confirmed it within its scope and asked for more, now added | A GM ruling of "no rule needed" was accepted without any check | The engine needs a written exemption and refuses the ruling otherwise. Negated, ambiguous and unrecognised actions cannot pass either. What remains is in RE-03, RE-12 and RE-13 |
+| RE-02 | Corrected 2026-12-31 in two steps, awaiting review | Authority was read only from a `status` field, which no Foundation note has. The first correction still let any note or folder that nothing classified count as active | Nothing is used unless the repository shows that it is in force. An archived note is not active, executable or in ordinary search, and neither is an unclassified one. What remains is in RE-16 and RE-17 |
 | RE-03 | Open, narrowed | The GM model picks the target and parameters, including difficulty. It no longer picks the mechanic | The engine checks that a choice is legal, not that it is right. A model can still make an action easier or harder |
 | RE-04 | Open, narrowed | An inventory note can now list rules that must exist, and a missing one is reported and stops play. Inventories are written by hand | A rule that nobody lists is still invisible. No inventory exists for Foundation beyond the ten `Resolution.md` procedures in the test vault |
 | RE-05 | Open, narrowed | Modifiers from `condition` notes are one plain sum with no categories | The Foundation cap of -30 and its feasibility test can be written into a mechanic that reads the penalties from the sheet, and are tested that way. They cannot be applied to conditions the engine finds by itself. The earlier statement that the cap cannot be expressed was too broad |
@@ -145,13 +159,15 @@ RE-01 to RE-11 were found by reading and probing the code on 2026-12-30. RE-12 t
 | RE-07 | Open | Narration is not compared with the resolved result | A model can describe something that did not happen. The recorded result still stands |
 | RE-08 | Open | Prompt size is not budgeted | A large ruleset may not fit a 4,096-token context |
 | RE-09 | Open | Run records hold the vault fingerprint but not the Git commit, and the fingerprint covers Markdown files only | A result cannot be tied to a commit from its record alone |
-| RE-10 | Open | No CI workflow, and the code is not formatted to `cargo fmt` defaults | The formatting step proposed in BUILD-STRUCTURE.md would fail today |
-| RE-11 | Open | The minimum Rust version, 1.88, is declared but untested | Only 1.100.1 was used |
-| RE-12 | Open | Mechanics are identified by matching trigger words, not by understanding. Regular endings are handled; synonyms, irregular forms, spelling mistakes and negation are not | A word that no trigger lists is not recognised. The action then cannot be resolved or waved through, but the GM can report it as a rule gap that is really a missing trigger. "I do not shoot" is still treated as shooting. Both errors stop play rather than skip a rule |
+| RE-10 | Corrected 2026-12-31, awaiting review | There was no CI workflow, and the code was not formatted to `cargo fmt` defaults | `.github/workflows/ci.yml` checks formatting, Clippy with warnings as errors, and builds and tests on Linux and native Windows. It has no branch protection behind it, so a failing check does not block a merge. That setting is the owner's |
+| RE-11 | Corrected 2026-12-31, awaiting review | The minimum Rust version, 1.88, was declared but untested | The full test suite passes on 1.88.0, locally and in CI. The declaration did not need changing |
+| RE-12 | Open, narrowed | Mechanics are identified by matching listed words, not by understanding. Regular endings and 30 irregular verbs are handled. Negated, conditional and questioning wording, likely misspellings and other people's actions are detected and stop the action. Synonyms are recognised only if a rule lists them | An unlisted synonym makes the action unresolved, never clear. A second act is noticed only when punctuation or a joining word separates it, so "I shoot the drone using poison" says nothing about the poison. The lists of negating and hedging words are fixed and English, and can stop a harmless action |
 | RE-13 | Open | Scenario opponents and the `resolve` command name their mechanic directly, so nothing identifies or judges it | No AI is involved in either. An opponent still repeats one mechanic whether or not it suits the moment |
-| RE-14 | Open | Foundation sections marked Mixed (294) or Provisional (35) stay in rule text. The index says a mixed section contains marked passages but gives no way to cut them out by code | A proposed or provisional passage inside such a section can reach the GM prompt. No Foundation text is executable, so none can run |
+| RE-14 | Corrected 2026-12-31, awaiting review | Foundation sections marked Mixed (294) stayed in rule text, and provisional ones (35) were not marked | Mixed, proposed, superseded, unlisted and non-normative sections are withheld from execution, ordinary search and the GM prompt. Provisional ones stay, because they are in force, and are labelled. The cost is RE-17 |
 | RE-15 | Open | An action that calls for two mechanics is refused with a request to split it | Combined actions that the rules allow in one turn cannot be played as one |
-| RE-16 | Open | The Foundation profile lists its folders and sentences by hand | If Foundation rewords a sentence, the folder becomes unresolved and is not used until the profile is updated. A new folder with its own convention counts as active until it is added. One index row, `CAN-021#6-open-decisions`, already has no matching heading and is reported |
+| RE-16 | Open, narrowed | The Foundation profile lists its folders and sentences by hand | It now fails safe: a reworded sentence, a new folder or an uncovered file is withheld and reported. The cost is upkeep, and 95 notes are withheld until someone with authority classifies them |
+| RE-17 | Open | A mixed section is withheld whole, including its approved text. The index gives line numbers for the marked passages, but at 56 of the 363 cited lines there is no such marker, and it does not say where a passage ends | 294 sections that are partly approved cannot be used. The opening section of `Resolution.md` is one. Releasing them needs passage-level status from Foundation's owner |
+| RE-18 | Open | A definition in a note with any withheld section is refused, and a refused or faulty mechanic stops every action in the vault | Safe but blunt. One unclear section can stop all play until it is settled. No Foundation note has a definition today, so nothing is affected yet |
 
 ## Earlier proposed roadmap (superseded by seven packages; retained for traceability)
 DL-00 Internal and external donor assessment
@@ -289,9 +305,108 @@ Kept in the AMF seven-question form. It has not been added to the AMF repository
 6. **What prevents a repeat?** The negative tests above, and a profile that stops trusting a folder when its sentence is gone.
 7. **How is it verified?** 13 enforcement and 6 authority tests, and the Foundation run. Effectiveness outside this repository is unverified.
 
-#### Next steps awaiting the owner
+#### Next steps as recorded after the first change of 2026-12-31
 - Independent review of the pull request.
 - Accept or change the Codex decision.
 - Choose where executable rules live: note frontmatter or separate adapter files. An inventory for the rest of Foundation depends on this.
 - Decide whether RE-06 and RE-10 should be fixed in this pull request.
 - Authorize or decline repair of Foundation's archived links.
+
+### 2026-12-31: Atlas review of 91d18a5 answered
+- **Request.** Atlas reviewed 91d18a5 at source level and asked for changes in [a comment on the pull request](https://github.com/Stormchyld2/cindrix-dev-lab/pull/1#issuecomment-8255741809). The owner then authorized a remediation package covering formatting and CI, source authority, passage authority, mechanic discovery, documentation and verification, inside the same pull request. It stays open and unmerged.
+- **Atlas's evidence boundary.** Atlas read the source and tests and did not run them. Its review confirmed RE-01 and RE-02 "within their current scope" only. Nothing here has been independently run or accepted.
+- **Sources consulted.** This repository's `docs/`; AMF efc82b5 (AGENTS.md, AMF.md, AMF-REGISTER.json, BCR-0001 to BCR-0004); Foundation 28c08fc, chiefly AGENTS.md, `Development/CANON-RULE-LEVEL-INDEX.md` and `Development/TERMINOLOGY-REGISTER.md` (TM-009). Both were still at their current heads. Neither was changed.
+
+#### 1. Formatting and continuous integration (RE-10, RE-11)
+- **Root cause.** Formatting was recorded as a deficiency and left, and no workflow existed to catch it.
+- **Decision.** Default `cargo fmt` settings. The formatting is its own commit, ecadb91, made from the reviewed code before any other change, so that the rest can be reviewed without it.
+- **Workflow.** `.github/workflows/ci.yml` has four jobs: format and Clippy with warnings as errors; build, tests and the scripted demo on Linux with Rust 1.100.1; the same on Windows; and the same on Linux with Rust 1.88.0. It can only read the repository and needs no secrets.
+- **Windows.** That job compiles with the Windows toolchain and runs the tests on Windows itself. The earlier `x86_64-pc-windows-gnu` check on Linux only checked types. Neither is a desktop build, a portable package or a run on the owner's machine.
+- **Line endings.** `.gitattributes` keeps LF on every system, because fixtures are compared exactly.
+- **Results.** [Run 52977280398](https://github.com/Stormchyld2/cindrix-dev-lab/actions/runs/52977280398) on commit def9551, the first with a workflow: all four jobs passed. 89 of 89 tests passed on each of Linux 1.100.1, Windows (`x86_64-pc-windows-msvc`) 1.100.1 and Linux 1.88.0. Later commits have their own runs, listed on the pull request.
+
+#### 2. Source authority (RE-02, RE-16)
+- **Root cause.** The classifier's last step returned "active" when nothing applied. Absence of evidence counted as evidence.
+- **Now.** A note is used only if it is shown to be in force. With a profile, a declared folder or the section index must cover it, and a note cannot vouch for itself. Without a profile, the note must carry a recognised `status`.
+- **Folder names.** They decide nothing. Under no profile, a note in `Archive` and a note in `Rules` are treated the same.
+- **Declarations.** A missing, changed or empty sentence withdraws the authority it gave. Two declarations for one path, or two statuses for one section, take the more restrictive reading or none. Every such case is reported. A malformed profile is refused.
+- **New folders.** Withheld and reported until declared, even when their notes say `status: active`.
+- **History.** `search --history` still finds everything, with its class and reason. Ordinary search, links, execution and the GM prompt do not.
+- **Fixtures.** Every note in the two test vaults now says `status: active`. Without that, the engine refuses to use them.
+
+#### 3. Passage authority (RE-14, RE-17)
+- **Root cause.** The index parser read "Mixed" as active because it could not separate the passages.
+- **Now.** A section is used only if the index says Approved or Provisional. Text before the first listed heading, unlisted sections down to level 3, and every other status are withheld. Deeper headings follow the section above them, because the index stops at level 3.
+- **Why whole sections.** The index cites lines for marked passages. 307 of the 363 cited lines contain a marker and 56 do not, so cutting by line would sometimes cut the wrong text. TM-009 also says that a `(P)` marker alone does not establish a classification.
+- **Provisional and proposed.** TM-009 uses Provisional for owner-approved working values and Proposed for unapproved mechanics. The first are used and labelled `[provisional: ...]` in the text; the second are withheld.
+- **A further error found.** 20 index rows are marked "non-normative; approves nothing", 19 of them with status Approved. They were being used as rules. They are now classed as reference.
+- **Definitions.** An executable definition in a note with any withheld section is refused, because it may rest on that text (RE-18).
+- **Provenance.** `devlab authority` prints the line, class, use and reason for every note and section.
+
+#### 4. Mechanic discovery and enforcement (RE-01, RE-12, RE-15)
+- **Root cause.** Matching was one-sided. A match was treated as certain and a failure to match as "none apply". A gap suggested by the GM was then reported as a rule gap.
+- **Algorithm.** For each action, in order, with no AI:
+  1. Split it into words. Find every listed phrase of every mechanic and inventory entry, allowing regular endings and 30 irregular verbs.
+  2. Drop a match that lies inside a longer one, and record that mechanic as ruled out.
+  3. If nothing matched, look for an exemption that covers the whole action.
+  4. Look for unlisted words one letter away from a listed word, and record them as possible misspellings.
+  5. Split the action at punctuation and joining words, and record any part that nothing accounts for.
+  6. If something matched, stop when the action also has a negating word, a hedging word, a question mark, another character as the one acting, or a possible misspelling of a different rule.
+  7. Conclude *mandatory*, *exempt* or *unknown*. Unknown never means that no rule applies.
+- **Result classes.** Each action gets one: applicable mechanic confirmed and evaluated; documented exemption; partly unresolved; unresolved applicability; rule with no executable definition; rule deficiency; AI error; engine limit. A faulty definition or scenario is a ninth, for setup mistakes. Only the first counts as mechanically verified.
+- **Confirmed non-applicable.** Kept for mechanics ruled out by a longer match, an exemption or a false condition. A mechanic whose words simply do not appear is listed as *not matched*, which is not proof.
+- **Rule deficiencies.** Limited to what the engine can show in the definitions in force: a contradiction, a reference to a rule that is not there, or a silent outcome. The prose may still say more, and the report says so. A written rule with no definition is not a rule deficiency.
+- **GM suggestions.** A gap from the GM is listed under "Unresolved applicability" as unconfirmed.
+- **Reports.** Every report says that coverage is *incomplete* or *not proven*, and why. It has no wording for complete coverage. `devlab check` says the same.
+- **Synonyms.** The engine does not guess them. Adding a synonym is a decision about a rule, so it belongs in the rule's `triggers`.
+
+#### 5. Tests and regression evidence
+| Condition | Expected and actual result |
+|---|---|
+| No profile and no status, in three folders including `Archive` | Withheld and reported |
+| Declaring sentence changed, emptied or missing | Withheld and reported |
+| New folder, with and without `status: active` | Withheld and reported |
+| Conflicting declarations; one section listed twice | More restrictive reading, or none, and reported |
+| Index without its sentence, without a table, or missing | Nothing approved |
+| Mixed, proposed, superseded, unknown, unlisted and preamble text | Not in the rule text; found by history search |
+| Provisional text | Used and labelled |
+| 9 negated wordings and one pretence | Unresolved; the GM is not asked; state unchanged |
+| Question, condition, choice, another character acting, possible misspelling | The same |
+| Synonym, misspellings, other verbs, French, empty text | Unresolved; "no rule needed" refused; a GM gap is not counted as a rule gap |
+| Inventory that lists every definition but omits a real rule | No complaint about the inventory, and still no claim of coverage |
+| Written rule without a definition | "Not executable", with 0 rule gaps |
+| Recognised act joined to an unrecognised one | Carried out, but not counted as verified |
+| GM skips, swaps, stretches or relabels a mechanic; instructions hidden in the action | Refused twice, then nothing happens |
+
+- **Count.** 89 of 89 pass: 73 before, 16 more. Some of the earlier authority and enforcement tests were rewritten because the required behaviour changed: an unmarked note was expected to be active and now must not be, provisional text moved from unmarked to labelled, and a GM-suggested gap is no longer a rule gap.
+- **Unchanged.** The four original Foundation checks, the ten added on this date and the comparison with the Python prototype have the same expected values.
+- **Demo.** Seed 5 gives the same rolls and state as before. The report now says 3 of 7 actions were mechanically verified, 1 was exempt, 1 hit a rule deficiency, 1 was unresolved and 1 was partly unresolved.
+- **Foundation.** 699 notes and 208 issues: 197 broken links, 1 unreadable frontmatter block, 1 index row with no heading, and 9 folders with undeclared notes. The broken-link inventory is unchanged.
+
+#### 6. Files changed since 91d18a5
+- **New:** `.github/workflows/ci.yml`, `.gitattributes`, `docs/evidence/foundation-28c08fc-authority.csv`.
+- **Behaviour:** `devlab-contracts/src/lib.rs`; `devlab-knowledge/src/authority.rs` and `lib.rs`; `devlab-mechanics/src/enforcement.rs`, `engine.rs` and `spec.rs`; `devlab-testing/src/integrity.rs`, `report.rs` and `session.rs`; `devlab-cli/src/main.rs`; `adapters/foundation/authority.json`.
+- **Tests:** `authority.rs`, `enforcement.rs`, `rules.rs`, `cli.rs` and the unit tests in the crates above.
+- **Fixtures:** `status: active` in every note of both vaults. `shot` was removed from the triggers of `Ranged Attack.md`, because the engine now knows it is a form of "shoot".
+- **Formatting only:** every other Rust file.
+- **Documents:** this file and `HEADLESS-ENGINE.md`.
+
+#### 7. Architecture
+No approved technology, boundary or core feature changed, and no dependency was added. The engine is still headless Rust over local Markdown, JSON and YAML, with source repositories read only. The desktop application, simulator, plugin system, Lorekeeper integration, Foundation mappings and the rest of DL-00 are not started or not finished, as the tables above say.
+
+#### Correction record: open defaults and a wrong label
+Kept in the AMF seven-question form. It has not been added to the AMF repository, which is outside this task.
+
+1. **What happened?** The first correction of RE-02 let anything unclassified count as active. It also kept mixed sections in rule text, and labelled actions that the engine did not recognise as rule gaps.
+2. **Why?** Established: the code's fallback was "active", the parser mapped "Mixed" to active, and the GM's gap used the same label as an engine finding. Inferred: the work aimed at the 210 archived notes that had been reported, not at the general case.
+3. **What assumption contributed?** That fixing the reported instances fixes the cause, and that writing a weakness down (RE-14, RE-16) was enough when the code could have refused instead.
+4. **Was this a known failure?** In part. It is close to BCR-0001, respecting authority, and BCR-0003, incomplete work reported as complete: RE-02 was marked corrected while its fallback was still open. Whether it counts as a recurrence is for the AMF register's owner.
+5. **What principle applies?** The default for authority and applicability is "unknown", and unknown must not act like permission.
+6. **What prevents a repeat?** Negative tests that start from missing evidence instead of a known bad case, and a report that cannot claim complete coverage.
+7. **How is it verified?** 33 tests, the Foundation inventory and CI. Effectiveness is unverified until an independent review.
+
+#### Decisions awaiting the owner
+- Accept or change the withholding of mixed sections (RE-17). Releasing any of them needs a passage-level decision in Foundation.
+- Decide whether any of the 95 unclassified Foundation notes should supply rules. The GM reference files G-01 to G-09 and `Chaos-Inspired World Dynamics.md` are the likeliest. They need a declaration in Foundation or an owner-approved entry in the profile.
+- Decide whether to require the CI checks before a merge. That is a repository setting and was not changed.
+- Still open from before: the Codex decision, where executable rules live, whether to fix RE-06, and repair of Foundation's archived links.
