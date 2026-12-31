@@ -1,4 +1,6 @@
 # Cindrix Dev Lab — Build structure
+
+> **Owner decision, 2026-12-31:** Dev Lab becomes a dedicated workspace inside Cindrix TTRPG Codex, not a separate desktop application ([full text](decisions/2026-12-31-dev-lab-as-codex-workspace.md)). Where this document describes a standalone Dev Lab application or its own desktop host, that decision comes first. The text below is kept as written until the architecture reconciliation, which starts only after PR 1 is accepted.
 Date: 2026-12-26
 Status: proposed technical blueprint; owner requested documentation. DL-00 donor assessment and detailed architecture acceptance remain outstanding. No scaffolding, dependencies or CI workflows are installed by this document.
 

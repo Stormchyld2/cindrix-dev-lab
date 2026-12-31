@@ -1,0 +1,2 @@
+# Fixtures are compared byte for byte, so every system must check out the same line endings.
+* text=auto eol=lf

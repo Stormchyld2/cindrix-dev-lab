@@ -1,5 +1,7 @@
 # Architecture and development requirements
 
+> **Owner decision, 2026-12-31:** Dev Lab becomes a dedicated workspace inside Cindrix TTRPG Codex, not a separate desktop application ([full text](decisions/2026-12-31-dev-lab-as-codex-workspace.md)). Where this document describes a standalone Dev Lab application or its own desktop host, that decision comes first. The text below is kept as written until the architecture reconciliation, which starts only after PR 1 is accepted.
+
 ## Purpose
 A system-agnostic tabletop RPG development, mechanical validation, simulation and AI-assisted playtesting workbench. The primary purpose is a dedicated, reusable TTRPG development, playtesting and mechanical validation environment, with AI-assisted solo play as one of its capabilities. Dev Lab consumes the rules, not another authoritative source of them.
 

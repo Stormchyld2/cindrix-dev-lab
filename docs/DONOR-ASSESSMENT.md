@@ -31,3 +31,5 @@ Before writing application code establish:
 
 Recommended Claude model: Sonnet 5.5. No compelling reason for Opus at this stage.
 Deliver a consolidated donor assessment and implementation plan, not another layer of planning bureaucracy. No donor imports or application implementation before assessment and approval.
+
+Progress: one file has been assessed, in [CODEX-D100-ASSESSMENT.md](CODEX-D100-ASSESSMENT.md). The rest of DL-00 is outstanding.
