@@ -19,16 +19,51 @@ const FILLER: [&str; 6] = ["i", "we", "just", "now", "again", "quickly"];
 
 /// Words that can turn an action into its opposite. The engine cannot tell what they apply to, so a
 /// rule found beside one is neither mandatory nor ruled out.
-const NEGATIONS: [&str; 26] = [
+const NEGATIONS: [&str; 35] = [
     "not", "never", "without", "cannot", "cant", "dont", "doesnt", "didnt", "wont", "wouldnt",
     "shouldnt", "couldnt", "isnt", "arent", "wasnt", "aint", "avoid", "refuse", "refrain",
-    "decline", "instead", "stop", "unless", "neither", "nor", "pretend",
+    "decline", "instead", "stop", "unless", "neither", "nor", "pretend", "no", "none", "nobody",
+    "noone", "nothing", "nowhere", "unable", "fail", "rather",
 ];
 
-/// Words that ask about an action, or make it depend on something, rather than declare it.
-const HEDGES: [&str; 14] = [
-    "if", "whether", "maybe", "perhaps", "might", "could", "would", "should", "consider", "plan",
-    "threaten", "or", "almost", "imagine",
+/// Words that ask about an action, put it at another time, or make it depend on something, rather than
+/// declare it.
+const HEDGES: [&str; 25] = [
+    "if",
+    "whether",
+    "maybe",
+    "perhaps",
+    "might",
+    "could",
+    "would",
+    "should",
+    "consider",
+    "plan",
+    "threaten",
+    "or",
+    "almost",
+    "imagine",
+    "barely",
+    "hardly",
+    "scarcely",
+    "nearly",
+    "yesterday",
+    "tomorrow",
+    "earlier",
+    "later",
+    "previously",
+    "ago",
+    "remember",
+];
+
+/// Words that may lead up to a listed word while the player is still plainly doing it, as in "I
+/// quickly try to grab". The lists above can never name every way to say no, so any other word in
+/// front, as in "I hesitate to grab", leaves the action undecided.
+const LEADS: [&str; 41] = [
+    "i", "im", "ill", "ive", "am", "we", "were", "well", "are", "my", "our", "the", "a", "an",
+    "this", "that", "it", "him", "her", "them", "at", "to", "on", "with", "will", "going", "go",
+    "try", "attempt", "want", "use", "take", "make", "have", "do", "let", "lets", "just", "now",
+    "again", "also",
 ];
 
 /// Words that start another part of the action.
@@ -382,6 +417,25 @@ impl Engine {
                         note.title
                     ));
                 }
+            }
+        }
+        let part = parts(action);
+        // Only what leads up to the first listed word of a part: the rest of the part follows from it.
+        let first = |a: usize| !(0..a).any(|i| part[i] == part[a] && !outside(i));
+        for (_, (a, _)) in hits.iter().filter(|(_, (a, _))| first(*a)) {
+            let odd = (0..*a)
+                .filter(|&i| part[i] == part[*a] && outside(i))
+                .find(|&i| {
+                    let w = text[i].as_str();
+                    !LEADS.iter().any(|l| form_of(w, l))
+                        && !JOINERS.contains(&w)
+                        && !w.ends_with("ly")
+                });
+            if let Some(i) = odd {
+                return Some(format!(
+                    "the action says \"{}\" before \"{}\", so the engine cannot tell whether the player is doing it",
+                    text[i], text[*a]
+                ));
             }
         }
         similar

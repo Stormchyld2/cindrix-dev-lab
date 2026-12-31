@@ -44,7 +44,7 @@ The times are from one run on a shared machine. They show the order of size and 
 
 **Limits today**
 - The GM picks difficulty and parameters, so a chance is always *given* those choices.
-- Only 12 of 1,881 Foundation sections in force are quoted by a definition. Chances can be worked out for those procedures and no others.
+- Only 12 of 1,828 Foundation sections in force are quoted by a definition. Chances can be worked out for those procedures and no others.
 - Each run copies its state. That is fast enough for now, and there is no reason yet to run in parallel.
 
 ## 2. Feedback loops

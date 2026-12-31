@@ -4,7 +4,7 @@ id: suppressing-fire
 type: mechanic
 tags: [check, attack]
 mechanic:
-  triggers: [suppressing fire, covering fire, suppress]
+  triggers: [suppressing fire, covering fire, suppress, lay down suppressing fire]
   needs_target: true
   resolution: "[[D100 Resolution]]"
   expects: ["[[Morale]]"]

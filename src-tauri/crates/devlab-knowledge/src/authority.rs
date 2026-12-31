@@ -363,6 +363,54 @@ impl Classifier {
                 &headings,
             );
             passages::hold_records(section, &mut classes);
+            // A decision about a section, or about words in it, outweighs a label the text still has.
+            let ruled = |anchor: &str| {
+                self.rulings.iter().any(|r| {
+                    r.path == path && r.words.is_none() && r.section.as_deref() == Some(anchor)
+                })
+            };
+            let decided = self.decided(path, from, &headings);
+            let decided = borrow(&decided);
+            passages::hold_unsettled(section, &decided, ruled(anchor), &mut classes);
+            // The nearest decision about the section or one that encloses it. It can take away what an
+            // index gives. It cannot add anything here.
+            let nearest = std::iter::once(anchor)
+                .chain(enclosing(&headings, from).map(|h| h.3.as_str()))
+                .find_map(|a| {
+                    self.rulings.iter().find(|r| {
+                        r.path == path && r.words.is_none() && r.section.as_deref() == Some(a)
+                    })
+                })
+                .filter(|r| !r.class.in_force());
+            if let Some(r) = nearest {
+                for c in classes.iter_mut().filter(|c| c.0.in_force()) {
+                    *c = Class(r.class, cite(r));
+                }
+            }
+            // Nothing under a heading is in force if the heading's own section is not.
+            if !ruled(anchor)
+                && let Some(why) = enclosing(&headings, from)
+                    .take_while(|h| !ruled(&h.3))
+                    .find_map(|h| {
+                        let class = index.get(&h.3).filter(|e| !e.mixed).map(|e| e.class);
+                        let barred = [Authority::Proposed, Authority::Superseded]
+                            .into_iter()
+                            .find(|c| class == Some(*c));
+                        let (class, why) = match barred {
+                            Some(c) => (c, format!("{c} in {}", self.index)),
+                            None if passages::unsettled_title(lines[h.0], &decided) => (
+                                Authority::Unresolved,
+                                "not settled, as it says itself".into(),
+                            ),
+                            None => return None,
+                        };
+                        Some(Class(class, format!("under \"{}\", which is {why}", h.2)))
+                    })
+            {
+                for c in classes.iter_mut().filter(|c| c.0.in_force()) {
+                    *c = why.clone();
+                }
+            }
             let mut i = 0;
             while i < section.len() {
                 let class = &classes[i];
@@ -411,6 +459,25 @@ impl Classifier {
             }
         }
         (kept.trim().into(), withheld.trim().into(), passages)
+    }
+
+    /// Decisions about words that may occur in the section starting at line `from`, fullest wording
+    /// first, so that a decision about "(P)" does not break up a longer one.
+    fn decided(
+        &self,
+        path: &str,
+        from: usize,
+        headings: &[(usize, usize, &str, String)],
+    ) -> Vec<(&Ruling, String)> {
+        let mut out: Vec<_> = self
+            .rulings
+            .iter()
+            .filter(|r| r.path == path && r.words.is_some())
+            .filter(|r| r.under.as_deref().is_none_or(|u| within(headings, u, from)))
+            .map(|r| (r, cite(r)))
+            .collect();
+        out.sort_by_key(|(r, _)| std::cmp::Reverse(r.words.as_ref().map_or(0, String::len)));
+        out
     }
 
     /// The class of every line in one section.
@@ -464,26 +531,19 @@ impl Classifier {
             let why = format!("{listed}, which cites more marked lines than the section now has");
             return whole(Authority::Unresolved, why);
         }
-        let decided: Vec<(&Ruling, String)> = self
-            .rulings
-            .iter()
-            .filter(|r| r.path == path && r.words.is_some())
-            .filter(|r| r.under.as_deref().is_none_or(|u| within(headings, u, from)))
-            .map(|r| (r, cite(r)))
-            .collect();
-        let mut decided: Vec<Decided> = decided
-            .iter()
-            .map(|(r, basis)| Decided {
-                words: r.words.as_deref().unwrap_or_default(),
-                class: r.class,
-                basis,
-            })
-            .collect();
-        // The fullest wording first, so that a decision about "(P)" does not break up a longer one.
-        decided.sort_by_key(|d| std::cmp::Reverse(d.words.len()));
-        passages::split(section, &rest, &decided)
+        let decided = self.decided(path, from, headings);
+        passages::split(section, &rest, &borrow(&decided))
             .unwrap_or_else(|why| whole(Authority::Unresolved, format!("{listed}; {why}")))
     }
+}
+
+fn borrow<'a>(decided: &'a [(&'a Ruling, String)]) -> Vec<Decided<'a>> {
+    let one = |(r, basis): &'a (&'a Ruling, String)| Decided {
+        words: r.words.as_deref().unwrap_or_default(),
+        class: r.class,
+        basis,
+    };
+    decided.iter().map(one).collect()
 }
 
 fn cite(r: &Ruling) -> String {
@@ -507,6 +567,22 @@ fn anchors<'a>(lines: &[&'a str]) -> Vec<(usize, usize, &'a str, String)> {
         out.push((i, level, title, anchor));
     }
     out
+}
+
+/// The headings that enclose the one at `line`, nearest first.
+fn enclosing<'a, 'b>(
+    headings: &'b [(usize, usize, &'a str, String)],
+    line: usize,
+) -> impl Iterator<Item = &'b (usize, usize, &'a str, String)> {
+    let at = headings.iter().position(|h| h.0 == line).unwrap_or(0);
+    let mut level = headings.get(at).map_or(0, |h| h.1);
+    headings[..at].iter().rev().filter(move |h| {
+        let outer = h.1 < level;
+        if outer {
+            level = h.1;
+        }
+        outer
+    })
 }
 
 /// True when `line` lies under the heading `anchor`, before the next heading of its level or higher.

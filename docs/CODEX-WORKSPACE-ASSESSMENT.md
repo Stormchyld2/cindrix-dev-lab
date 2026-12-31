@@ -1,6 +1,6 @@
 # Dev Lab as a workspace inside Codex: integration assessment
 
-Date: 2026-12-31. **Status: for the owner's decision. Nothing was changed in Codex and no interface was built.** Codex was read at `Stormchyld2/codex` `e0d2c4777943b79cb10aee5d05e183e8cca6a0d8`, Dev Lab on the `dev/rust-engine` branch.
+Date: 2026-12-31. **Status: the direction was approved by the owner on 2026-12-31 ([full decision](decisions/2026-12-31-dev-lab-as-codex-workspace.md)). The owner's seven stages replace the stages proposed below, which are kept as the assessment that was read. Nothing was changed in Codex and no interface was built.** Codex was read at `Stormchyld2/codex` `e0d2c4777943b79cb10aee5d05e183e8cca6a0d8`, Dev Lab on the `dev/rust-engine` branch.
 
 ## Recommendation
 **Yes, make Dev Lab a workspace of Codex, using this Rust engine as a library. Do it in stages, and start with a read-only one.** The parts fit technically, which was tested. The open questions are about ownership and order, not about whether it can work.
@@ -87,11 +87,16 @@ Stage 1 is useful alone: it would give Codex a Foundation reader that knows what
 |---|---|
 | Blackbox data loads with the app and colours a system-neutral tool | Do not start stage 1 before the load-time dependency is gone or the workspace is isolated from it |
 | Users read a Dev Lab result as an official ruling | Show the class and source next to every result, and coverage limits on every report |
-| Coverage is thin: 12 of 1,881 Foundation sections in force are quoted by a definition | Stage 1 does not depend on it. Say so in the interface |
+| Coverage is thin: 12 of 1,828 Foundation sections in force are quoted by a definition | Stage 1 does not depend on it. Say so in the interface |
 | The engine moves faster than Codex | A pinned commit and a contract version |
 | Windows is Codex's packaged target and this combination was not built there | Build it in CI in stage 1, before any interface work |
 
+## A conflict the integration plan must settle
+The owner requires dynamic plugin discovery, independent plugin folders and one independently installable plugin as proof. Codex's `AGENTS.md` says "No arbitrary run-time execution of downloaded scripts or untrusted plug-ins." Both can hold only if the plan defines what a plugin may contain and who may install it. This is not decided.
+
 ## Decisions for the owner
+The first was answered on 2026-12-31. On the second, the owner keeps the engine in this repository until an integration strategy is approved. The others are open.
+
 1. **Accept the direction:** Dev Lab becomes a Codex workspace, and the separate desktop application is dropped. *Recommended.*
 2. **Accept that the engine stays in this repository** and Codex pins a commit. *Recommended.*
 3. **Plan stage 1 together with Codex Stage E,** so vault reading is written once. *Recommended.*
@@ -99,4 +104,4 @@ Stage 1 is useful alone: it would give Codex a Foundation reader that knows what
 5. **Approve a folder dialog dependency in Codex,** such as Tauri's own dialog plugin. *Recommended.*
 6. **Choose licences** for both repositories before one includes the other.
 
-Until the first is accepted, no work on an interface or in Codex will start.
+No work on an interface or in Codex starts before PR 1 is accepted and the detailed plan is approved.

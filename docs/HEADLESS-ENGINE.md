@@ -92,7 +92,7 @@ Only material shown to be in force supplies rules. Nothing is active by default,
 
 - **With a profile,** a declared folder or the section index must cover the note, and the note cannot override that. Each declaration is a sentence quoted from the repository. If the sentence changes, the authority goes with it.
 - **Without a profile,** nothing is in force. A vault can let its notes state their own `status` with an `authority.json` in its root that says `"note_status": true`, as the sample vault does.
-- **By passage.** The section index gives a section its class. Passages inside it that are marked otherwise keep their own class, and so does any record that calls itself proposed. Provisional text is used and labelled.
+- **By passage.** The section index gives a section its class. Passages inside it that are marked otherwise keep their own class, and so does any record that calls itself proposed. A section is also held back when a heading above it is proposed, when its own heading says it is not settled, or when a sentence says so. Provisional text is used and labelled.
 - **Unclear passages** are withheld, with the text a marker might also cover.
 - **Reference material** can be searched and never supplies a mechanic. Guides, such as Chaos-Inspired World Dynamics, are reference that a run can switch on for the GM to read.
 - **Conflicts** take the more restrictive reading and are reported.
@@ -123,11 +123,11 @@ This checks that the text is there, not that the definition reads it correctly. 
 - The tests and the scripted demo run on Linux and on a hosted Windows runner in CI, and on Linux with the minimum Rust version, 1.88. No one has used it on a real Windows machine.
 
 ## Limits
-The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-25.
+The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-27.
 
-- Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt or a likely misspelling, and leaves an unlisted synonym unresolved.
-- 89 passages of Foundation are withheld because nothing settles their status.
-- Twelve of 1,881 Foundation sections in force are quoted by a definition. The rest can be read, not played.
+- Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt, another time, a likely misspelling, or an unfamiliar word in front of the rule's own word, as in "I hesitate to shoot". It leaves an unlisted synonym unresolved. The cost is that some ordinary wordings have to be rephrased, or listed as a trigger.
+- 165 passages of Foundation are withheld because nothing settles their status.
+- Twelve of 1,828 Foundation sections in force are quoted by a definition. The rest can be read, not played.
 - There is no clock, scheduled event or triggered follow-up.
 - The GM still picks the target and parameters, including difficulty.
 - Nothing checks whether narration contradicts the result. The recorded result always stands.

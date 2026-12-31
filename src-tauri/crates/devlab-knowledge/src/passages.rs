@@ -24,8 +24,9 @@ static REACH: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// Where a link points says nothing about the standing of the text around it, and "level 8 and above"
 /// says nothing about other passages.
-static ASIDE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\]\([^)\s]*\)|(?i:\band (?:above|below)\b)").unwrap());
+static ASIDE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<a id="[^"]*">|\]\([^)\s]*\)|(?i:\band (?:above|below)\b)"#).unwrap()
+});
 static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:[-*+]|\d+[.)])\s").unwrap());
 
 /// The marker whose meaning depends on a decision recorded elsewhere.
@@ -229,6 +230,66 @@ pub(crate) fn split(
 static STATUS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^\W*status\W*(?::|—|–|\s-)\W*([a-z]+)").unwrap());
 
+/// Headings that say their section holds proposals, or questions that somebody still has to settle.
+static UNSETTLED_TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:propos(?:ed|als?)|unapproved|not (?:yet )?approved|unresolved|undecided|candidates?|(?:playtest|working|first|rough) draft|decisions? (?:requiring|needing|awaiting|for) (?:\w+ )?(?:approval|decision|review)|open (?:items?|decisions?|questions?|issues?)|pending (?:approval|decisions?|review)|to be (?:decided|approved|confirmed)|tbd)\b",
+    )
+    .unwrap()
+});
+/// Sentences that say something is still proposed or undecided. Words such as "a proposed trade" or
+/// "no unapproved stacking" are ordinary rules text and do not match.
+static UNSETTLED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\((?:still )?proposed[\),;.]|\*\*proposed\*\*|\b(?:is|are|remains?|stays?|still|these are)\W+(?:only |still )?(?:a )?(?:proposed|unapproved|undecided|candidates?)\b|\bnot (?:yet )?(?:been )?approved\b|\b(?:awaits?|awaiting|pending|needs?|requires?) (?:(?:the )?(?:owner|author|creator)(?:'s)? )?(?:approval|decision|ratification)\b|\bproposed for (?:\w+ )?(?:review|approval)\b|\bassumption for approval\b|\bno source decides\b|\bnot completed (?:mechanics|abilities|rules)\b",
+    )
+    .unwrap()
+});
+
+/// Whether a heading says that what is under it is not settled, and no recorded decision answers it.
+pub(crate) fn unsettled_title(line: &str, decided: &[Decided]) -> bool {
+    UNSETTLED_TITLE.is_match(&ASIDE.replace_all(&strip(line, decided), " "))
+}
+
+/// Holds back text that says it is not settled, inside a section that the index approves. An index can
+/// be out of date or wrong about its own source, and the text itself is the closer evidence. A recorded
+/// decision about the words, or about the section, answers it.
+pub(crate) fn hold_unsettled(
+    lines: &[&str],
+    decided: &[Decided],
+    section_decided: bool,
+    classes: &mut [Class],
+) {
+    let plain = |a: usize, b: usize| {
+        let text = strip(&lines[a..b].join("\n"), decided);
+        ASIDE.replace_all(&text, " ").into_owned()
+    };
+    let mut hold = |a: usize, b: usize, why: &str| {
+        for old in classes[a..b].iter_mut().filter(|c| c.0.in_force()) {
+            *old = Class(Authority::Unresolved, why.into());
+        }
+    };
+    let blocks = blocks(lines);
+    for (n, &(kind, a, b)) in blocks.iter().enumerate() {
+        match kind {
+            Kind::Blank => {}
+            Kind::Heading(level) => {
+                if (a > 0 || !section_decided) && unsettled_title(lines[a], decided) {
+                    let end = blocks[n + 1..]
+                        .iter()
+                        .find(|b| matches!(b.0, Kind::Heading(l) if l <= level))
+                        .map_or(lines.len(), |b| b.1);
+                    hold(a, end, "its heading says that it is not settled");
+                }
+            }
+            _ if UNSETTLED.is_match(&plain(a, b)) => {
+                hold(a, b, "the text says that something in it is not settled");
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Holds back records that say in a status field of their own that they are not in force, inside a
 /// section that is. Approving a list of proposals does not approve each proposal on it.
 pub(crate) fn hold_records(lines: &[&str], classes: &mut [Class]) {
@@ -318,6 +379,87 @@ mod tests {
                 })
                 .collect()
         })
+    }
+
+    fn unsettled(text: &str, decided: &[Decided], section_decided: bool) -> String {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut classes = vec![Class(Authority::Active, "rest".into()); lines.len()];
+        hold_unsettled(&lines, decided, section_decided, &mut classes);
+        let mark = |c: &Class| if c.0.in_force() { 'a' } else { 'u' };
+        classes.iter().map(mark).collect()
+    }
+
+    #[test]
+    fn an_approved_section_that_says_it_is_not_settled_is_held() {
+        for title in [
+            "10. Decisions requiring approval",
+            "E17.8 Open items",
+            "10. Open decisions for the creator",
+            "2. Proposal B1: in-kind compensation",
+            "Candidate Classes",
+            "5a. Sale units (PROPOSED)",
+            "Manual \u{2014} playtest draft, 2026",
+        ] {
+            assert_eq!(
+                unsettled(&format!("## {title}\na rule"), &[], false),
+                "uu",
+                "{title}"
+            );
+        }
+        for title in [
+            "Horse travel, draft and pack",
+            "What it is not",
+            "Approved penalties",
+        ] {
+            assert_eq!(
+                unsettled(&format!("## {title}\na rule"), &[], false),
+                "aa",
+                "{title}"
+            );
+        }
+        for text in [
+            "The ladder order remains proposed.",
+            "These are candidate disciplines.",
+            "The wording awaits approval.",
+            "Stock stays **Proposed**.",
+            "| x | not yet approved |",
+        ] {
+            assert_eq!(
+                unsettled(&format!("## R\nfine\n\n{text}\n\nfine"), &[], false),
+                "aaauaa",
+                "{text}"
+            );
+        }
+        for text in [
+            "The player may decline a proposed trade.",
+            "No unapproved stacking.",
+            "The mission stays pending until the GM answers.",
+            "See [the outline](a.md#outline-is-proposed).",
+        ] {
+            assert_eq!(
+                unsettled(&format!("## R\n{text}"), &[], false),
+                "aa",
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_recorded_decision_answers_an_unsettled_label() {
+        let decided = [Decided {
+            words: "(PROPOSED)",
+            class: Authority::Active,
+            basis: "K",
+        }];
+        assert_eq!(
+            unsettled("## Units (PROPOSED)\na rule", &decided, false),
+            "aa"
+        );
+        // A decision about the section covers its heading, not every sentence in it.
+        assert_eq!(
+            unsettled("## Open items\nfine\n\nThis is proposed.", &[], true),
+            "aaau"
+        );
     }
 
     #[test]

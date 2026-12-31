@@ -339,6 +339,51 @@ fn approving_a_list_does_not_approve_the_proposals_on_it() {
 }
 
 #[test]
+fn an_approved_section_under_a_proposal_is_not_in_force() {
+    let index = "Owner decisions.\n\n## Rest.md (owner CAN-1)\n\n| Qualified reference | Status |\n|---|---|\n\
+        | CAN-1#plan | Proposed |\n| CAN-1#costs | Approved |\n| CAN-1#detail | Approved |\n\
+        | CAN-1#kits | Approved |\n| CAN-1#open-items | Approved |\n| CAN-1#list | Approved |\n\
+        | CAN-1#last | Approved |\n";
+    let text = "# Plan\ndropone\n## Costs\ndroptwo\n### Detail\ndropthree\n# Kits\nkeepone\n\nThe price of dropfour remains proposed.\n\n\
+        ## Open items\ndropfive\n### List\ndropsix\n# Last\nkeeptwo\n";
+    let rules = |rulings: &str| {
+        let profile = format!(
+            r#"{{"name": "t", "paths": [], "section_index": {{"path": "Index.md", "quote": "Owner decisions."}}, "rulings": [{rulings}]}}"#
+        );
+        let log = ("Log.md", "The owner approved the costs.");
+        let (_d, v) = open(
+            &[("Index.md", index), ("Rest.md", text), log],
+            Some(&profile),
+        );
+        v.book.get("Rest").unwrap().body.clone()
+    };
+    let body = rules("");
+    assert!(!body.contains("drop"), "{body}");
+    assert!(
+        body.contains("keepone") && body.contains("keeptwo"),
+        "{body}"
+    );
+
+    // A recorded decision about one section frees it and what is under it, and nothing else.
+    let ruling = r#"{"path": "Rest.md", "section": "costs", "class": "active", "declared_in": "Log.md", "quote": "The owner approved the costs."}"#;
+    let body = rules(ruling);
+    let has = |w: &str| body.contains(w);
+    assert!(has("droptwo") && has("dropthree"), "{body}");
+    assert!(
+        !has("dropone") && !has("dropfour") && !has("dropfive") && !has("dropsix"),
+        "{body}"
+    );
+
+    // One that says a section is not in force outweighs the index, and holds for what is under it.
+    let ruling = r#"{"path": "Rest.md", "section": "kits", "class": "proposed", "declared_in": "Log.md", "quote": "The owner approved the costs."}"#;
+    let body = rules(ruling);
+    assert!(
+        !body.contains("keepone") && body.contains("keeptwo"),
+        "{body}"
+    );
+}
+
+#[test]
 fn an_optional_module_is_off_until_chosen_and_never_supplies_a_mechanic() {
     let profile = r#"{"name": "t", "paths": [
         {"path": "Rest.md", "class": "active", "declared_in": "Log.md", "quote": "In force."},
