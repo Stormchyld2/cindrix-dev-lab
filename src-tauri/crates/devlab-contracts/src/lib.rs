@@ -134,12 +134,39 @@ pub struct Note {
     pub digest: String,
     /// For a definition kept outside the vault: the vault text that supports it.
     pub sources: Vec<Source>,
+    /// True when the note was let in one by one: by its own status, in a vault whose owner says that
+    /// notes set their own, or as a game's own character or scenario. An index or a folder rule is not
+    /// enough.
+    pub admitted: bool,
 }
 
 impl Note {
     /// Everything else is indexed and searchable but never used as a rule.
     pub fn active(&self) -> bool {
         self.authority.in_force() && self.enabled
+    }
+
+    /// The only text of this note that a GM may be shown. For a definition that quotes the vault, the
+    /// quotes and nothing around them. For a note that was let in one by one, its text. Otherwise
+    /// nothing: a text being classed as in force does not prove that every sentence in it is a rule.
+    pub fn for_gm(&self) -> Option<String> {
+        if !self.active() {
+            return None;
+        }
+        if !self.sources.is_empty() {
+            let quotes: Vec<_> = self
+                .sources
+                .iter()
+                .map(|s| {
+                    format!(
+                        "{} ({}, line {}): \"{}\"",
+                        s.section, s.path, s.line, s.quote
+                    )
+                })
+                .collect();
+            return Some(quotes.join("\n"));
+        }
+        (self.admitted && self.withheld.is_empty()).then(|| self.body.clone())
     }
 
     /// Guidance from an optional module that was selected. It may be read, but supplies no rule.

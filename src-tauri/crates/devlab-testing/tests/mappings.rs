@@ -3,12 +3,15 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
 
-use common::{RESOLUTION, open, stand_in};
+use common::{INDEX, RESOLUTION, open, open_beside, stand_in, write};
 use devlab_contracts::{ActionRequest, Authority, CoverageStatus, Disposition, Resolution};
+use devlab_intelligence::{Provider, Reply};
 use devlab_knowledge::Vault;
 use devlab_mechanics::{Dice, Engine};
-use devlab_testing::integrity;
+use devlab_testing::{integrity, session::Session};
+use serde_json::{Value, json};
 
 fn climb(v: &Vault) -> Resolution {
     Engine::new(v.book.clone(), Dice::seeded(4)).resolve(ActionRequest {
@@ -205,4 +208,175 @@ fn penalties_stack_as_the_foundation_says() {
         .collect();
     assert_eq!(owners, ["condition", "injury", "stress"]);
     assert_eq!(check(-30, -20, -10).disposition, Disposition::Blocked);
+}
+
+/// Wording that no list in the engine names as a sign of a proposal.
+const MUSING: &str =
+    "We are toying with the thought that zebras double every chance on feast days.";
+
+/// Keeps every prompt it is sent.
+#[derive(Default)]
+struct Listener {
+    rulings: Vec<String>,
+    tellings: Vec<String>,
+}
+
+impl Provider for Listener {
+    fn name(&self) -> String {
+        "listener".into()
+    }
+    fn decide(&mut self, _: &str, prompt: &str, _: &Value) -> Result<Reply<Value>, String> {
+        self.rulings.push(prompt.into());
+        let value = json!({"decision": "resolve", "mechanic": "foundation-check", "target": "", "params": [], "citations": [], "gap": "", "reason": ""});
+        Ok(Reply { value, call: None })
+    }
+    fn narrate(&mut self, _: &str, prompt: &str) -> Result<Reply<String>, String> {
+        self.tellings.push(prompt.into());
+        Ok(Reply {
+            value: String::new(),
+            call: None,
+        })
+    }
+}
+
+const SCENE: &str = "---\nstatus: active\nid: feast\ntitle: Zebras on feast days\ntype: scenario\nscenario: {player: lead}\n---\nA cliff.";
+
+/// Plays one climb beside a scenario whose title makes the search look for the musing.
+fn climb_heard(root: &Path, modules: &[&str]) -> (Vault, Listener, Vec<String>) {
+    let scenes = tempfile::tempdir().unwrap();
+    let own = r#"{"name": "mine", "note_status": true, "paths": []}"#;
+    write(scenes.path(), "authority.json", own);
+    write(scenes.path(), "Feast.md", SCENE);
+    let v = open_beside(root, &[scenes.path()], modules);
+    let mut gm = Listener::default();
+    let quiet = Box::new(|_: &_| Ok(()));
+    let mut s = Session::new(&v, "feast", &mut gm, 4, Dice::seeded(4), quiet).unwrap();
+    let lines = s.play("I climb").unwrap();
+    drop(s);
+    (v, gm, lines)
+}
+
+/// Adds a sentence to one approved section of the stand-in.
+fn musing_in(section: &str) -> tempfile::TempDir {
+    let dir = stand_in();
+    let path = dir.path().join(RESOLUTION);
+    let text = fs::read_to_string(&path).unwrap();
+    let title = format!("## {section}\n\n");
+    assert!(text.contains(&title));
+    fs::write(path, text.replace(&title, &format!("{title}{MUSING}\n\n"))).unwrap();
+    dir
+}
+
+#[test]
+fn a_proposal_in_words_no_list_names_never_reaches_the_gm() {
+    // The section is approved and nothing in it looks like a proposal, so its class alone lets it in.
+    let dir = musing_in("GM chance roll");
+    // The same in a section and in a whole file that no definition quotes.
+    let index = fs::read_to_string(dir.path().join(INDEX)).unwrap();
+    write(
+        dir.path(),
+        INDEX,
+        &format!(
+            "{index}\n## Rules and Mechanics/Feasts.md (owner CAN-002)\n\n| Qualified reference | Status | Status basis | Note |\n|---|---|---|---|\n| CAN-002#zebras | Approved | K |  |\n"
+        ),
+    );
+    write(
+        dir.path(),
+        "Rules and Mechanics/Feasts.md",
+        &format!("## Zebras\n\n{MUSING}\n"),
+    );
+    let (v, gm, _) = climb_heard(dir.path(), &[]);
+    let in_force = v.book.notes.iter().filter(|n| n.active());
+    assert_eq!(
+        in_force.filter(|n| n.body.contains(MUSING)).count(),
+        2,
+        "this must be wording that the classes miss"
+    );
+    assert!(v.search("zebras feast", 6).len() >= 2);
+    assert_eq!((gm.rulings.len(), gm.tellings.len()), (1, 1));
+    for prompt in gm.rulings.iter().chain(&gm.tellings) {
+        assert!(!prompt.contains("toying"), "{prompt}");
+    }
+    // What the GM does see of the vault is what the definitions quote.
+    assert!(
+        gm.rulings[0].contains("Full ladder +30 very easy") && gm.rulings[0].contains("A cliff.")
+    );
+}
+
+#[test]
+fn a_new_sentence_in_a_quoted_section_switches_its_definitions_off() {
+    // The quotes are all still there, and the section is still classed as in force.
+    for (section, off, on) in [
+        ("GM chance roll", "chance-roll", "foundation-check"),
+        (
+            "R03 Difficulty and modifier handling",
+            "foundation-check",
+            "chance-roll",
+        ),
+    ] {
+        let dir = musing_in(section);
+        let v = open(dir.path());
+        let class = |id: &str| v.book.notes.iter().find(|n| n.id == id).unwrap().authority;
+        assert_eq!(
+            (class(off), class(on)),
+            (Authority::Unresolved, Authority::Active),
+            "{section}"
+        );
+        assert!(
+            v.problems.iter().any(|p| p
+                .detail
+                .contains("has changed since it was read as a whole")),
+            "{:?}",
+            v.problems
+        );
+    }
+    let v = open(musing_in("R03 Difficulty and modifier handling").path());
+    let r = climb(&v);
+    assert_eq!(
+        (r.disposition, r.dice.len()),
+        (Disposition::Unresolved, 0),
+        "{}",
+        r.reason
+    );
+}
+
+#[test]
+fn a_definition_whose_section_nobody_read_is_not_in_force() {
+    let dir = stand_in();
+    let layer = tempfile::tempdir().unwrap();
+    let text = "---\ntype: mechanic\nmechanic: {triggers: gamble}\nsource: {path: Rules and Mechanics/Resolution.md, section: GM chance roll, quote: A natural 1 or 20 has no automatic critical effect.}\n---\n";
+    write(layer.path(), "Gamble.md", text);
+    let v = open_beside(dir.path(), &[layer.path()], &[]);
+    let note = v.book.notes.iter().find(|n| n.id == "Gamble").unwrap();
+    assert!(!note.active() && note.for_gm().is_none());
+    assert!(
+        note.basis.contains("nobody has recorded reading"),
+        "{}",
+        note.basis
+    );
+}
+
+#[test]
+fn an_optional_guide_reaches_the_telling_and_never_a_ruling() {
+    let dir = stand_in();
+    // The Foundation's own sentence that makes the guide an optional module.
+    let profile: Value = serde_json::from_str(
+        &fs::read_to_string(common::repository().join("adapters/foundation/authority.json"))
+            .unwrap(),
+    )
+    .unwrap();
+    let rule = profile["paths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["module"] == "CWD")
+        .unwrap();
+    let text = |k: &str| rule[k].as_str().unwrap();
+    write(dir.path(), text("path"), "Storms spread.");
+    write(dir.path(), text("declared_in"), text("quote"));
+    for (modules, told) in [(&["CWD"][..], true), (&[], false)] {
+        let (_, gm, _) = climb_heard(dir.path(), modules);
+        assert_eq!(gm.tellings[0].contains("Storms spread."), told);
+        assert!(!gm.rulings[0].contains("Storms spread."));
+    }
 }

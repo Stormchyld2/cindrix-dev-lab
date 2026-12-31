@@ -10,6 +10,11 @@ Each one quotes the Foundation text it rests on. The engine looks the quotes up 
 vault. If a quote is gone, has changed, or is no longer in force, the definition is switched off and
 reported. A definition is never more than its text: resting on provisional text makes it provisional.
 
+`reviewed` stands for the exact words of the whole section that a quote comes from. It was recorded when that
+section was read from start to end and found to hold nothing unsettled. If any word in the section changes,
+every definition that quotes it is switched off. Read the section again before recording the new value, which
+`devlab check` prints. The reading was done by this project, not by the owner.
+
 This shows that the text is still there. It does not show that the definition reads it correctly; the tests
 in `src-tauri/crates/devlab-testing/tests/foundation_procedures.rs` check the numbers printed there.
 

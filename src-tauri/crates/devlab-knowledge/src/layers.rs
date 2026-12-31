@@ -3,13 +3,17 @@
 //!
 //! A definition here is in force only while text that is in force in the vault supports it. It quotes
 //! that text, and a quote that is gone, changed or withheld takes the definition with it.
+//!
+//! It also records which text of the section was read as a whole when the definition was written. Any
+//! change to that section, in whatever words, switches the definition off until someone reads it again.
 
 use devlab_contracts::{Authority, Issue, Note, Source};
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::authority::{Texts, squash};
-use crate::issue;
+use crate::{hex, issue};
 
 /// Kinds of note that act as rules.
 const RULES: [&str; 6] = [
@@ -33,11 +37,21 @@ struct Cited {
     path: String,
     section: String,
     quote: String,
+    /// What [`reading`] gave for the section when it was read as a whole and found to be a rule in force.
+    #[serde(default)]
+    reviewed: String,
+}
+
+/// Identifies the exact words of a section, whatever its line breaks.
+pub fn reading(section: &str) -> String {
+    let digest = hex(&Sha256::digest(squash(section).as_bytes()));
+    digest[..16].into()
 }
 
 /// Settles what a note from a layer may do, given the vault's own notes.
 pub(crate) fn admit(note: &mut Note, vault: &[Note], texts: &Texts, problems: &mut Vec<Issue>) {
     if PLAY.contains(&note.kind.as_str()) {
+        note.admitted = note.authority.in_force();
         return;
     }
     if !RULES.contains(&note.kind.as_str()) {
@@ -67,6 +81,7 @@ pub(crate) fn admit(note: &mut Note, vault: &[Note], texts: &Texts, problems: &m
             (Authority::Unresolved, why)
         }
     };
+    note.admitted = false;
     // Its own status can only hold it back.
     let own = note.meta.get("status").and_then(Value::as_str);
     let own = own.map(|s| Authority::from_status(s).unwrap_or(Authority::Unresolved));
@@ -116,6 +131,12 @@ fn find(c: Cited, vault: &[Note], texts: &Texts) -> Result<Source, String> {
         return Err(format!("{place} does not exist"));
     }
     let holds = |from: usize, to: usize| squash(&lines[from - 1..to].join("\n")).contains(&quote);
+    let whole: Vec<&str> = runs
+        .iter()
+        .flat_map(|(from, to, _)| &lines[from - 1..*to])
+        .copied()
+        .collect();
+    let now = reading(&whole.join("\n"));
     let mut withheld = None;
     for (from, to, class) in runs {
         if !holds(from, to) {
@@ -124,6 +145,13 @@ fn find(c: Cited, vault: &[Note], texts: &Texts) -> Result<Source, String> {
         if !(owner.active() && class.in_force()) {
             withheld = Some(class.max(owner.authority));
             continue;
+        }
+        if c.reviewed != now {
+            return Err(if c.reviewed.is_empty() {
+                format!("nobody has recorded reading {place} as a whole (reviewed: {now})")
+            } else {
+                format!("{place} has changed since it was read as a whole (reviewed: {now})")
+            });
         }
         let line = (from..=to).rev().find(|&l| holds(l, to)).unwrap_or(from);
         return Ok(Source {

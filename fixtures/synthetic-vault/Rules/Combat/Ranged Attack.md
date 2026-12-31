@@ -6,6 +6,7 @@ tags: [check, attack]
 aliases: [Shoot, Fire at]
 mechanic:
   triggers: [shoot, fire, open fire]
+  mentions: [pistol]
   needs_target: true
   resolution: "[[D100 Resolution]]"
   requires:

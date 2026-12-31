@@ -182,10 +182,18 @@ fn definitions_beside_a_vault_and_reference_material() {
     fs::write(vault.join("authority.json"), r#"{"name": "v", "paths": [
         {"path": "Rest.md", "class": "active", "declared_in": "Rest.md", "quote": "In force."},
         {"path": "Card.md", "class": "reference", "declared_in": "Rest.md", "quote": "In force.", "module": "Cards"}]}"#).unwrap();
-    fs::write(extra.join("Rest Rule.md"), "---\ntype: mechanic\nmechanic: {triggers: rest}\nsource: {path: Rest.md, section: (whole note), quote: A night of rest heals 1 point.}\n---\n").unwrap();
+    let define = |reviewed: &str| {
+        fs::write(extra.join("Rest Rule.md"), format!("---\ntype: mechanic\nmechanic: {{triggers: rest}}\nsource: {{path: Rest.md, section: (whole note), reviewed: \"{reviewed}\", quote: A night of rest heals 1 point.}}\n---\n")).unwrap();
+    };
+    define("");
     let (v, x) = (vault.to_str().unwrap(), extra.to_str().unwrap());
     let text = |args: &[&str]| String::from_utf8(devlab(args).stdout).unwrap();
 
+    // Off until someone has read the section and says so. The check names the words that were read.
+    let check = text(&["check", v, "--with", x]);
+    let (_, rest) = check.split_once("(reviewed: ").expect(&check);
+    assert!(!text(&["identify", v, "I rest", "--with", x]).contains("@extra/Rest Rule.md"));
+    define(&rest[..16]);
     assert!(text(&["check", v, "--with", x]).contains("1 mechanic"));
     assert!(text(&["identify", v, "I rest", "--with", x]).contains("@extra/Rest Rule.md"));
     let found = text(&["search", v, "rest"]);

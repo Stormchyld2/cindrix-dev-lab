@@ -325,6 +325,7 @@ dependencies = [
  "devlab-knowledge",
  "devlab-mechanics",
  "indexmap",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

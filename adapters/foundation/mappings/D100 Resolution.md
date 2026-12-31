@@ -13,6 +13,6 @@ resolution:
     - {name: standard success, when: roll <= goal, success: true}
     - {name: failure, when: roll > goal, success: false}
 source:
-  - {path: "Rules and Mechanics/Resolution.md", section: "D100 outcome bands (R06)", quote: "01 critical success; rolls **02 through floor(T/5)** exceptional; rolls **floor(T/5)+1 through floor(T/2)** strong; remaining rolls through **T** standard; rolls above T through **99** failure; 100 critical failure."}
-  - {path: "Rules and Mechanics/Resolution.md", section: "R03 Difficulty and modifier handling", quote: "Clamp final target 1–99 only after sum."}
+  - {path: "Rules and Mechanics/Resolution.md", section: "D100 outcome bands (R06)", reviewed: "3a4941f7eaccd9c3", quote: "01 critical success; rolls **02 through floor(T/5)** exceptional; rolls **floor(T/5)+1 through floor(T/2)** strong; remaining rolls through **T** standard; rolls above T through **99** failure; 100 critical failure."}
+  - {path: "Rules and Mechanics/Resolution.md", section: "R03 Difficulty and modifier handling", reviewed: "38f5d5903d21bb01", quote: "Clamp final target 1–99 only after sum."}
 ---

@@ -64,7 +64,7 @@ The engine runs only written definitions and never derives one from prose. A def
 | `type` | Settings | Purpose |
 |---|---|---|
 | `resolution` | `roll`, `clamp`, `outcomes` | A dice system; the first matching outcome wins |
-| `mechanic` | `triggers`, `resolution`, `needs_target`, `params`, `expects`, `requires`, `cost`, `target`, `effects` | An action |
+| `mechanic` | `triggers`, `mentions`, `resolution`, `needs_target`, `params`, `expects`, `requires`, `cost`, `target`, `effects` | An action |
 | `condition` | `applies_to`, `when`, `modifier`, `category`, `owner` | Applied by the engine, once for each source |
 | `stacking` | `categories`, `cap`, `infeasible_below` | How modifiers combine: the worst of a category or its sum, a limit, and the point where no roll is allowed |
 | `exemption` | `covers` | Acts that the rules say need no mechanic |
@@ -77,10 +77,11 @@ The engine runs only written definitions and never derives one from prose. A def
 - Unknown settings are errors, so a typo cannot switch off part of a rule.
 - A definition is used only while its note is in force. See Source authority.
 - `triggers` are words in a player's action that make the mechanic mandatory. The ID, title and aliases always count. Regular endings and common irregular verbs match, so `grab` covers "grabbing" and `shoot` covers "shot". Synonyms do not match unless you list them.
+- `mentions` are other words that fit the same action, such as `pistol` or `door`. The names of entities always fit.
 
 ## How a ruling is enforced
 1. The engine finds the mandatory mechanic from the player's words, before the GM is asked.
-2. It stops there if the rule has no definition, if a definition is faulty, if the action needs two mechanics, or if the wording is negated, conditional, a question, about someone else, or close to a different rule's word.
+2. It stops there if the rule has no definition, if a definition is faulty, if the action needs two mechanics, or if the wording is negated, conditional, a question, about someone else, or close to a different rule's word. It also stops if any part or word of the action is unknown to it. An action is carried out whole or not at all.
 3. Otherwise the GM rules. The engine refuses a ruling that skips, swaps or stretches a mechanic. "No rule needed" must match an `exemption` that covers the whole action.
 4. A refused ruling gets one retry. After that nothing happens and the report says INCOMPLETE.
 5. If nothing matched, the action is unresolved. The GM may suggest a gap, which the report lists as unconfirmed.
@@ -94,13 +95,24 @@ Only material shown to be in force supplies rules. Nothing is active by default,
 - **Without a profile,** nothing is in force. A vault can let its notes state their own `status` with an `authority.json` in its root that says `"note_status": true`, as the sample vault does.
 - **By passage.** The section index gives a section its class. Passages inside it that are marked otherwise keep their own class, and so does any record that calls itself proposed. A section is also held back when a heading above it is proposed, when its own heading says it is not settled, or when a sentence says so. Provisional text is used and labelled.
 - **Unclear passages** are withheld, with the text a marker might also cover.
-- **Reference material** can be searched and never supplies a mechanic. Guides, such as Chaos-Inspired World Dynamics, are reference that a run can switch on for the GM to read.
+- **Reference material** can be searched and never supplies a mechanic. Guides, such as Chaos-Inspired World Dynamics, are reference that a run can switch on for the narration.
 - **Conflicts** take the more restrictive reading and are reported.
 
 `adapters/foundation/authority.json` is the profile for Foundation. It is chosen by file paths, so Foundation without its declarations has no rules in force, instead of falling back to weaker checks.
 
+## What the GM is shown
+A class says that a section is approved. It does not prove that every sentence in it is a rule, so it does not put text in front of the GM. The GM sees three kinds of text:
+
+- **Quotes.** For a definition kept beside a vault, the sentences it quotes, and nothing around them.
+- **Notes let in one by one.** In a vault whose owner says that notes set their own `status`, the notes marked active.
+- **The game's own characters and scenario,** from a `--with` folder.
+
+Everything else in force can be searched by people and is counted in `coverage`, but never reaches the GM. An optional guide goes only to the narration, after the result is fixed. A definition written inside a note that is approved section by section does not run.
+
 ## Definitions kept outside a vault
-`adapters/foundation/mappings` holds the definitions for Foundation. Each has a `source` list with `path`, `section` and `quote`. The engine finds the quote inside one passage in force every time it opens the vault. If it cannot, the definition is off and reported. A definition resting on provisional text is provisional.
+`adapters/foundation/mappings` holds the definitions for Foundation. Each has a `source` list with `path`, `section`, `quote` and `reviewed`. The engine finds the quote inside one passage in force every time it opens the vault. If it cannot, the definition is off and reported. A definition resting on provisional text is provisional.
+
+`reviewed` records the exact words of the whole section at the time someone read it. Any change to the section, in whatever wording, switches the definition off until it is read again.
 
 This checks that the text is there, not that the definition reads it correctly. Keeping definitions in files beside the vault follows BUILD-STRUCTURE.md and leaves Foundation untouched. It awaits the owner's acceptance.
 
@@ -123,9 +135,9 @@ This checks that the text is there, not that the definition reads it correctly. 
 - The tests and the scripted demo run on Linux and on a hosted Windows runner in CI, and on Linux with the minimum Rust version, 1.88. No one has used it on a real Windows machine.
 
 ## Limits
-The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-27.
+The [development register](DEVELOPMENT-REGISTER.md) has the full list, RE-01 to RE-29.
 
-- Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt, another time, a likely misspelling, or an unfamiliar word in front of the rule's own word, as in "I hesitate to shoot". It leaves an unlisted synonym unresolved. The cost is that some ordinary wordings have to be rephrased, or listed as a trigger.
+- Mechanics are found by matching words, not by understanding. The engine stops when it sees negation, doubt, another time, a likely misspelling, or any word it does not know, as in "I hesitate to shoot" or "I shoot past it". It leaves an unlisted synonym unresolved. The cost is that many ordinary wordings have to be rephrased, or their words listed under `triggers` or `mentions`. "I draw my pistol and shoot" is refused, because no rule covers drawing.
 - 165 passages of Foundation are withheld because nothing settles their status.
 - Twelve of 1,828 Foundation sections in force are quoted by a definition. The rest can be read, not played.
 - There is no clock, scheduled event or triggered follow-up.

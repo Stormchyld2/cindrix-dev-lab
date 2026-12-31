@@ -12,5 +12,6 @@ It has three deliberate holes for the lab to find: [[Suppressing Fire]] depends 
 that does not exist, [[First Aid]] only says a critical failure "makes things worse", and nothing covers
 grappling.
 
-Each mechanic lists the words that call for it under `triggers`. [[Routine Actions]] is the only thing that
+Each mechanic lists the words that call for it under `triggers`, and other words that fit the same action under
+`mentions`. [[Routine Actions]] is the only thing that
 lets an action go without a mechanic.

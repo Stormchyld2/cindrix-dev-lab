@@ -218,7 +218,13 @@ impl<'a> Session<'a> {
             .ok_or_else(|| format!("'{scenario}' is not a single active scenario note"))?;
         let setup = Scenario::read(note.meta.get("scenario").unwrap_or(&Value::Null))
             .map_err(|e| format!("{}: {e}", note.path))?;
-        let (title, scene, scene_id) = (note.title.clone(), note.body.clone(), note.id.clone());
+        let scene = note.for_gm().ok_or_else(|| {
+            format!(
+                "{} was not let in by itself, so its text cannot set a scene",
+                note.path
+            )
+        })?;
+        let (title, scene_id) = (note.title.clone(), note.id.clone());
         let engine = Engine::new(book.clone(), dice);
         if let Some(id) = std::iter::once(&setup.player)
             .chain(&setup.opponents)
@@ -298,7 +304,7 @@ impl<'a> Session<'a> {
             let params: IndexMap<_, _> = m.params.iter().map(|(name, p)| {
                 (name, json!({"choices": p.choices.keys().collect::<Vec<_>>(), "default": p.default}))
             }).collect();
-            json!({"id": note.id, "title": note.title, "authority": note.authority, "needs_target": m.needs_target, "params": params, "rule_text": note.body})
+            json!({"id": note.id, "title": note.title, "authority": note.authority, "needs_target": m.needs_target, "params": params, "rule_text": note.for_gm().unwrap_or_default()})
         }).collect();
         let mut shown: HashSet<String> =
             self.engine.mechanics().map(|(n, _)| n.id.clone()).collect();
@@ -313,21 +319,15 @@ impl<'a> Session<'a> {
             .chain(fixed.filter_map(|id| self.vault.book.get(id)));
         let mut blocks = String::new();
         for n in notes {
-            if shown.insert(n.id.clone()) {
+            // Text that is only classed as in force, and was not let in by itself, is not shown.
+            if let Some(text) = n.for_gm()
+                && shown.insert(n.id.clone())
+            {
                 blocks += &format!(
-                    "<note id=\"{}\" type=\"{}\" authority=\"{}\">\n{}\n</note>\n",
-                    n.id, n.kind, n.authority, n.body
+                    "<note id=\"{}\" type=\"{}\" authority=\"{}\">\n{text}\n</note>\n",
+                    n.id, n.kind, n.authority
                 );
             }
-        }
-        // An optional module's guide may colour the scene. It is not a rule, so it cannot be cited.
-        for n in self.vault.guides() {
-            blocks += &format!(
-                "<guide id=\"{}\" module=\"{}\">\nGuidance only. It supplies no rule.\n{}\n</guide>\n",
-                n.id,
-                n.module.as_deref().unwrap_or_default(),
-                n.body
-            );
         }
         let finding = match (&found.mandatory[..], &found.exemption) {
             ([m, ..], _) => format!("Mandatory mechanic: {}", m.rule),
@@ -576,8 +576,19 @@ impl<'a> Session<'a> {
             let facts = facts.join("\n");
             self.recent
                 .push(format!("Turn {}: {action}\n{facts}", self.turn));
+            // An optional module's guide may colour the telling. The rulings never see it.
+            let guides: String = self
+                .vault
+                .guides()
+                .map(|n| {
+                    format!(
+                        "<guide>\nGuidance only. It supplies no rule.\n{}\n</guide>\n",
+                        n.body
+                    )
+                })
+                .collect();
             let prompt = format!(
-                "<scene>\n{}\n</scene>\n<player_action>\n{action}\n</player_action>\n<results>\n{facts}\n</results>",
+                "{guides}<scene>\n{}\n</scene>\n<player_action>\n{action}\n</player_action>\n<results>\n{facts}\n</results>",
                 self.scene
             );
             match self.provider.narrate(NARRATE, &prompt) {

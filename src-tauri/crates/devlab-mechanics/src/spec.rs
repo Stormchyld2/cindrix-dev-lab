@@ -59,6 +59,9 @@ pub struct Mechanic {
     /// aliases always count too.
     #[serde(default, deserialize_with = "many")]
     pub triggers: Vec<String>,
+    /// Other words an action may use without becoming a different action, such as the tool it needs.
+    #[serde(default, deserialize_with = "many")]
+    pub mentions: Vec<String>,
     #[serde(default)]
     pub params: IndexMap<String, ParamSpec>,
     /// Rules this one relies on. Any that cannot run stop the action.
@@ -291,6 +294,11 @@ pub fn compile_all(book: &RuleBook) -> Vec<Option<Result<Option<Rule>, String>>>
             // The definition may rest on the very text that is not in force.
             Some(Ok(Some(_))) if !n.withheld.is_empty() => Some(Err(
                 "part of the note's text is not in force, so its definition cannot be relied on"
+                    .into(),
+            )),
+            // An index entry says that a section is approved, not that a definition beside it is.
+            Some(Ok(Some(_))) if !n.passages.is_empty() => Some(Err(
+                "the note is approved section by section, which does not admit a definition in it"
                     .into(),
             )),
             rule => rule,

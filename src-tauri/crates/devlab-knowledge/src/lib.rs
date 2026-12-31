@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 mod authority;
-mod layers;
+pub mod layers;
 mod passages;
 pub use authority::Profile;
 use authority::{Classifier, Texts};
@@ -576,6 +576,7 @@ impl Vault {
     }
 }
 
+const OWN_STATUS: &str = "the note's own frontmatter";
 const UNDECLARED: &str = "nothing shows that it is in force";
 
 /// Combines what the note says about itself with what its repository declares. Neither can raise
@@ -623,7 +624,7 @@ fn standing(
         (Some(o), None) if !classes.note_status && o < Authority::Unresolved => {
             (Authority::Unresolved, UNDECLARED.into())
         }
-        (Some(o), _) => (o, "the note's own frontmatter".into()),
+        (Some(o), _) => (o, OWN_STATUS.into()),
         (None, None) => (Authority::Unresolved, UNDECLARED.into()),
     }
 }
@@ -708,6 +709,7 @@ fn parse(
     if authority.in_force() && body.lines().all(bare) && !withheld.is_empty() {
         (authority, basis) = (Authority::Unresolved, "nothing in it is in force".into());
     }
+    let admitted = classes.note_status && authority.in_force() && basis == OWN_STATUS;
     let note = Note {
         id: field("id").unwrap_or_else(|| stem.into()),
         title: field("title").unwrap_or_else(|| stem.into()),
@@ -727,6 +729,7 @@ fn parse(
         enabled: true,
         digest: hex(&Sha256::digest(raw.as_bytes())),
         sources: vec![],
+        admitted,
         meta,
     };
     (note, links)

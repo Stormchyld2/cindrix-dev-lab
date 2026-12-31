@@ -5,6 +5,7 @@ type: mechanic
 tags: [check, attack]
 mechanic:
   triggers: [suppressing fire, covering fire, suppress, lay down suppressing fire]
+  mentions: [pin]
   needs_target: true
   resolution: "[[D100 Resolution]]"
   expects: ["[[Morale]]"]

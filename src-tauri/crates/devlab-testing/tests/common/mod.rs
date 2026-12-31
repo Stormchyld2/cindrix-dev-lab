@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use devlab_knowledge::{Options, Vault};
+use devlab_knowledge::{Options, Vault, layers::reading};
+use regex::{Captures, Regex};
 use tempfile::TempDir;
 
 pub fn repository() -> PathBuf {
@@ -52,7 +53,7 @@ pub fn stand_in() -> TempDir {
         );
         for (title, quotes) in sections {
             index += &format!("| CAN-001#{} | Approved | K |  |\n", anchor(&title));
-            text += &format!("## {title}\n\n{}\n\n", quotes.join("\n\n"));
+            text += &section(&title, &quotes);
         }
         write(dir.path(), &path, &text);
     }
@@ -66,12 +67,51 @@ pub fn write(root: &Path, path: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+/// One quoted section of the stand-in, as it is written there.
+fn section(title: &str, quotes: &[String]) -> String {
+    format!("## {title}\n\n{}\n\n", quotes.join("\n\n"))
+}
+
+/// The real definitions, with the reading of each section replaced by one of the stand-in's section.
+/// A definition holds the reading of the real text, which the stand-in does not contain.
+fn stand_in_definitions(to: &Path) {
+    let from = repository().join("adapters/foundation/mappings");
+    let sections = quoted();
+    let readings = Regex::new(r#"path: "([^"]+)", section: "([^"]+)", reviewed: "[^"]+""#).unwrap();
+    for file in fs::read_dir(from).unwrap() {
+        let file = file.unwrap();
+        let text = fs::read_to_string(file.path()).unwrap();
+        let text = readings.replace_all(&text, |c: &Captures| {
+            let now = reading(&section(&c[2], &sections[&c[1]][&c[2]]));
+            format!(
+                r#"path: "{}", section: "{}", reviewed: "{now}""#,
+                &c[1], &c[2]
+            )
+        });
+        write(to, &file.file_name().to_string_lossy(), &text);
+    }
+}
+
 pub fn open(root: &Path) -> Vault {
+    open_beside(root, &[], &[])
+}
+
+/// The same, with more layers and optional modules.
+pub fn open_beside(root: &Path, more: &[&Path], modules: &[&str]) -> Vault {
+    let dir = tempfile::tempdir().unwrap();
+    let definitions = if std::env::var_os("FOUNDATION_VAULT").is_some_and(|f| Path::new(&f) == root)
+    {
+        repository().join("adapters/foundation/mappings")
+    } else {
+        stand_in_definitions(&dir.path().join("mappings"));
+        dir.path().join("mappings")
+    };
     let options = Options {
-        layers: vec![
-            repository().join("adapters/foundation/mappings"),
-            repository().join("fixtures/foundation-play"),
-        ],
+        layers: vec![definitions, repository().join("fixtures/foundation-play")]
+            .into_iter()
+            .chain(more.iter().map(|p| p.to_path_buf()))
+            .collect(),
+        modules: modules.iter().map(|m| m.to_string()).collect(),
         ..Default::default()
     };
     Vault::open_options(root, options).unwrap()

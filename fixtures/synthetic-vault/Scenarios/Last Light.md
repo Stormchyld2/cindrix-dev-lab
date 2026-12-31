@@ -19,7 +19,7 @@ scenario:
     - I grab the drone and wrestle it to the deck.
     - I patch myself up with the medkit.
     - I shoot the drone again.
-    - I hack the drone's targeting system while it reloads.
+    - I hack the drone's targeting system.
     - I shoot the drone.
 ---
 [[Vega]] is alone in the dark cargo bay of a dying station. A [[Security Drone]] hovers in the

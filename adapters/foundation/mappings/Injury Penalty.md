@@ -7,6 +7,6 @@ condition:
   modifier: actor.injury
   category: injury
 source:
-  - {path: "Rules and Mechanics/Resolution.md", section: "Stacked penalties: order and cap (Quick Start, Casual and Standard)", quote: "injury (highest once)"}
+  - {path: "Rules and Mechanics/Resolution.md", section: "Stacked penalties: order and cap (Quick Start, Casual and Standard)", reviewed: "a8a8c740ae194d5b", quote: "injury (highest once)"}
 ---
 `injury` on the sheet is the penalty now in force, as its own rules set it.

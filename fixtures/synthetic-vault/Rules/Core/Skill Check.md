@@ -5,6 +5,7 @@ type: mechanic
 tags: [check]
 mechanic:
   triggers: [hack, repair, bypass]
+  mentions: [door, targeting system]
   resolution: "[[D100 Resolution]]"
   params:
     skill:

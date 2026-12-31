@@ -57,14 +57,91 @@ const HEDGES: [&str; 25] = [
 ];
 
 /// Words that may lead up to a listed word while the player is still plainly doing it, as in "I
-/// quickly try to grab". The lists above can never name every way to say no, so any other word in
-/// front, as in "I hesitate to grab", leaves the action undecided.
-const LEADS: [&str; 41] = [
-    "i", "im", "ill", "ive", "am", "we", "were", "well", "are", "my", "our", "the", "a", "an",
-    "this", "that", "it", "him", "her", "them", "at", "to", "on", "with", "will", "going", "go",
-    "try", "attempt", "want", "use", "take", "make", "have", "do", "let", "lets", "just", "now",
-    "again", "also",
+/// quickly try to grab". They must match exactly.
+const LEADS: [&str; 34] = [
+    "i",
+    "im",
+    "ill",
+    "ive",
+    "am",
+    "we",
+    "were",
+    "well",
+    "weve",
+    "are",
+    "will",
+    "going",
+    "go",
+    "try",
+    "trying",
+    "attempt",
+    "attempting",
+    "want",
+    "use",
+    "using",
+    "take",
+    "taking",
+    "make",
+    "making",
+    "have",
+    "do",
+    "lets",
+    "to",
+    "at",
+    "on",
+    "with",
+    "my",
+    "our",
+    "also",
 ];
+
+/// Words that say nothing new about an action, wherever they stand.
+const PLAIN: [&str; 14] = [
+    "a",
+    "an",
+    "the",
+    "just",
+    "now",
+    "again",
+    "quickly",
+    "slowly",
+    "carefully",
+    "quietly",
+    "calmly",
+    "immediately",
+    "steadily",
+    "directly",
+];
+
+/// Words that may follow a listed word and point at what the action is done to or with. Words of
+/// place such as "past", "near" and "over" are left out on purpose: they can turn a hit into a miss.
+const OBJECTS: [&str; 22] = [
+    "i",
+    "my",
+    "our",
+    "your",
+    "his",
+    "her",
+    "its",
+    "their",
+    "it",
+    "him",
+    "them",
+    "me",
+    "us",
+    "this",
+    "that",
+    "myself",
+    "ourselves",
+    "at",
+    "to",
+    "on",
+    "with",
+    "up",
+];
+
+/// Words after which a past form tells what happened to the player, or what is already over.
+const BEFORE_PAST: [&str; 7] = ["am", "im", "are", "were", "have", "ive", "weve"];
 
 /// Words that start another part of the action.
 const JOINERS: [&str; 8] = [
@@ -419,22 +496,65 @@ impl Engine {
                 }
             }
         }
+        // The lists above can never name every way to say something else. So every other word of the
+        // action has to be known too, or the engine does not know what it was asked to do.
         let part = parts(action);
-        // Only what leads up to the first listed word of a part: the rest of the part follows from it.
-        let first = |a: usize| !(0..a).any(|i| part[i] == part[a] && !outside(i));
-        for (_, (a, _)) in hits.iter().filter(|(_, (a, _))| first(*a)) {
-            let odd = (0..*a)
-                .filter(|&i| part[i] == part[*a] && outside(i))
-                .find(|&i| {
-                    let w = text[i].as_str();
-                    !LEADS.iter().any(|l| form_of(w, l))
-                        && !JOINERS.contains(&w)
-                        && !w.ends_with("ly")
-                });
-            if let Some(i) = odd {
+        let first = |i: usize| (0..text.len()).find(|&j| part[j] == part[i] && !outside(j));
+        let within = |i: usize, names: &[String]| {
+            names
+                .iter()
+                .flat_map(|n| spans(text, n))
+                .any(|(a, b)| (a..b).contains(&i))
+        };
+        let things: Vec<String> = self
+            .book
+            .active_of("entity")
+            .flat_map(|(_, n)| names(n))
+            .collect();
+        let mentions: Vec<String> = self
+            .mechanics()
+            .filter(|(n, _)| hits.iter().any(|(id, _)| **id == n.id))
+            .flat_map(|(_, m)| m.mentions.iter().cloned())
+            .collect();
+        for (i, word) in text.iter().enumerate().filter(|(i, _)| outside(*i)) {
+            let w = word.as_str();
+            let known = PLAIN.contains(&w)
+                || JOINERS.contains(&w)
+                || within(i, &mentions)
+                || match first(i) {
+                    // Nothing in this part calls for a rule, so it may be an act of its own.
+                    None => false,
+                    Some(hit) if i < hit => LEADS.contains(&w),
+                    Some(_) => OBJECTS.contains(&w) || within(i, &things),
+                };
+            if !known {
+                // A part of its own is named whole.
+                let w = match first(i) {
+                    Some(_) => word.clone(),
+                    None => (0..text.len())
+                        .filter(|&j| part[j] == part[i] && !JOINERS.contains(&text[j].as_str()))
+                        .map(|j| text[j].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                };
                 return Some(format!(
-                    "the action says \"{}\" before \"{}\", so the engine cannot tell whether the player is doing it",
-                    text[i], text[*a]
+                    "the action says \"{what}\", but the engine does not know what \"{w}\" adds to it, and it will not carry out only the part it knows"
+                ));
+            }
+        }
+        // "I shoot" is an act. "I am shot" is not.
+        for (_, (a, _)) in hits {
+            let before = (0..*a)
+                .rev()
+                .take_while(|&i| part[i] == part[*a])
+                .find(|&i| !PLAIN.contains(&text[i].as_str()));
+            if before.is_some_and(|i| BEFORE_PAST.contains(&text[i].as_str()))
+                && !text[*a].ends_with("ing")
+            {
+                return Some(format!(
+                    "\"{} {}\" tells of something done already, or done to the player",
+                    text[before.unwrap_or(0)],
+                    text[*a]
                 ));
             }
         }

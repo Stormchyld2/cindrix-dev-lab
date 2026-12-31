@@ -5,6 +5,7 @@ type: mechanic
 tags: [check]
 mechanic:
   triggers: [patch, bandage, treat, medkit]
+  mentions: [arm, wound]
   needs_target: true
   resolution: "[[D100 Resolution]]"
   requires:

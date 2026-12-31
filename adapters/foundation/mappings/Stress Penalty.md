@@ -7,6 +7,6 @@ condition:
   modifier: actor.stress
   category: stress
 source:
-  - {path: "Rules and Mechanics/Resolution.md", section: "Stacked penalties: order and cap (Quick Start, Casual and Standard)", quote: "stress band (highest once)"}
+  - {path: "Rules and Mechanics/Resolution.md", section: "Stacked penalties: order and cap (Quick Start, Casual and Standard)", reviewed: "a8a8c740ae194d5b", quote: "stress band (highest once)"}
 ---
 `stress` on the sheet is the penalty now in force, as its own rules set it.
