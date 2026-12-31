@@ -30,12 +30,18 @@ pub enum Keep {
 
 impl Dice {
     pub fn seeded(seed: u64) -> Self {
-        Self { source: Source::Seeded(Box::new(ChaCha8Rng::seed_from_u64(seed))), log: vec![] }
+        Self {
+            source: Source::Seeded(Box::new(ChaCha8Rng::seed_from_u64(seed))),
+            log: vec![],
+        }
     }
 
     /// Plays back recorded dice and fails if the rules ask for different ones.
     pub fn replay(rolls: impl IntoIterator<Item = DiceRoll>) -> Self {
-        Self { source: Source::Replay(rolls.into_iter().collect()), log: vec![] }
+        Self {
+            source: Source::Replay(rolls.into_iter().collect()),
+            log: vec![],
+        }
     }
 
     pub fn roll(&mut self, count: u32, sides: u32, keep: Keep) -> Result<u32, String> {
@@ -56,12 +62,17 @@ impl Dice {
         let rolls: Vec<u32> = match &mut self.source {
             Source::Seeded(rng) => (0..count).map(|_| one(rng, sides)).collect(),
             Source::Replay(queue) => {
-                let next = queue.pop_front().ok_or_else(|| format!("replay ran out of dice at {dice}"))?;
+                let next = queue
+                    .pop_front()
+                    .ok_or_else(|| format!("replay ran out of dice at {dice}"))?;
                 let fits = next.dice == dice
                     && next.rolls.len() == count as usize
                     && next.rolls.iter().all(|r| (1..=sides).contains(r));
                 if !fits {
-                    return Err(format!("replay has {} {:?} where the rules ask for {dice}", next.dice, next.rolls));
+                    return Err(format!(
+                        "replay has {} {:?} where the rules ask for {dice}",
+                        next.dice, next.rolls
+                    ));
                 }
                 next.rolls
             }
@@ -96,7 +107,9 @@ mod tests {
     fn seeded_dice_repeat_and_cover_every_face_evenly() {
         let rolls = |seed| {
             let mut d = Dice::seeded(seed);
-            (0..60_000).map(|_| d.roll(1, 6, Keep::All).unwrap()).collect::<Vec<_>>()
+            (0..60_000)
+                .map(|_| d.roll(1, 6, Keep::All).unwrap())
+                .collect::<Vec<_>>()
         };
         let a = rolls(7);
         assert_eq!(a, rolls(7));
@@ -119,11 +132,21 @@ mod tests {
 
     #[test]
     fn keeps_and_limits() {
-        let four = DiceRoll { dice: "4d6kh3".into(), rolls: vec![1, 6, 3, 5], total: 0 };
+        let four = DiceRoll {
+            dice: "4d6kh3".into(),
+            rolls: vec![1, 6, 3, 5],
+            total: 0,
+        };
         let mut d = Dice::replay([four.clone()]);
         assert_eq!(d.roll(4, 6, Keep::High(3)), Ok(14));
-        assert!(d.roll(4, 6, Keep::High(3)).is_err(), "nothing left to replay");
-        assert!(Dice::replay([four]).roll(1, 20, Keep::All).is_err(), "different dice");
+        assert!(
+            d.roll(4, 6, Keep::High(3)).is_err(),
+            "nothing left to replay"
+        );
+        assert!(
+            Dice::replay([four]).roll(1, 20, Keep::All).is_err(),
+            "different dice"
+        );
         let mut s = Dice::seeded(1);
         assert!(s.roll(0, 6, Keep::All).is_err() && s.roll(1, 1, Keep::All).is_err());
         assert!(s.roll(2, 6, Keep::Low(3)).is_err() && s.log.is_empty());

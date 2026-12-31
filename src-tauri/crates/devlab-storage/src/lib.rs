@@ -16,16 +16,28 @@ impl RunFolder {
     pub fn create(out: &Path, vault: &Path, label: &str) -> io::Result<Self> {
         let out = std::path::absolute(out)?;
         // The folder may not exist yet, so resolve its nearest existing parent first.
-        let real = out.ancestors().find_map(|p| p.canonicalize().ok()).unwrap_or_else(|| out.clone());
+        let real = out
+            .ancestors()
+            .find_map(|p| p.canonicalize().ok())
+            .unwrap_or_else(|| out.clone());
         if real.starts_with(vault.canonicalize()?) {
-            return Err(io::Error::other("the output folder is inside the vault, which is read-only; use --out"));
+            return Err(io::Error::other(
+                "the output folder is inside the vault, which is read-only; use --out",
+            ));
         }
-        let slug: String = label.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+        let slug: String = label
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f");
         fs::create_dir_all(&out)?;
         let dir = out.join(format!("{stamp}-{}", slug.trim_matches('-')));
         fs::create_dir(&dir)?;
-        let events = File::options().create_new(true).append(true).open(dir.join("events.jsonl"))?;
+        let events = File::options()
+            .create_new(true)
+            .append(true)
+            .open(dir.join("events.jsonl"))?;
         Ok(Self { dir, events })
     }
 
@@ -61,11 +73,20 @@ mod tests {
 
         let mut run = RunFolder::create(&root.path().join("runs"), &vault, "Last Light!").unwrap();
         assert!(run.dir.to_string_lossy().ends_with("-last-light"));
-        let event = Event::Narration { turn: 1, text: "a\nb".into() };
+        let event = Event::Narration {
+            turn: 1,
+            text: "a\nb".into(),
+        };
         run.record(&event).unwrap();
         run.record(&event).unwrap();
         let lines = fs::read_to_string(run.dir.join("events.jsonl")).unwrap();
-        assert_eq!(lines.lines().map(|l| serde_json::from_str::<Event>(l).unwrap()).collect::<Vec<_>>(), [event.clone(), event]);
+        assert_eq!(
+            lines
+                .lines()
+                .map(|l| serde_json::from_str::<Event>(l).unwrap())
+                .collect::<Vec<_>>(),
+            [event.clone(), event]
+        );
         let report = run.write("lab_report.md", "hi").unwrap();
         assert_eq!(fs::read_to_string(report).unwrap(), "hi");
         assert_eq!(fs::read_dir(&run.dir).unwrap().count(), 2);

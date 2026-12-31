@@ -9,14 +9,22 @@ use serde_json::Value;
 
 /// Names match regardless of case and repeated spaces.
 pub fn key(name: &str) -> String {
-    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// `[[Cover|behind cover]]` or `[[Cover#Part]]` becomes `Cover`; plain names pass through.
 pub fn link_name(reference: &str) -> &str {
     let r = reference.trim();
     match r.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")) {
-        Some(inner) => inner.split(['|', '#']).next().unwrap_or(inner).trim_end_matches('\\').trim(),
+        Some(inner) => inner
+            .split(['|', '#'])
+            .next()
+            .unwrap_or(inner)
+            .trim_end_matches('\\')
+            .trim(),
         None => r,
     }
 }
@@ -92,7 +100,11 @@ impl Note {
     }
 
     fn stem(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path).trim_end_matches(".md")
+        self.path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&self.path)
+            .trim_end_matches(".md")
     }
 }
 
@@ -121,8 +133,16 @@ impl RuleBook {
 
     /// Indexes of all matches. Active notes win over inactive ones.
     pub fn find(&self, reference: &str) -> Vec<usize> {
-        let hits = self.names.get(&key(link_name(reference))).cloned().unwrap_or_default();
-        let active: Vec<_> = hits.iter().copied().filter(|&i| self.notes[i].active()).collect();
+        let hits = self
+            .names
+            .get(&key(link_name(reference)))
+            .cloned()
+            .unwrap_or_default();
+        let active: Vec<_> = hits
+            .iter()
+            .copied()
+            .filter(|&i| self.notes[i].active())
+            .collect();
         if active.is_empty() { hits } else { active }
     }
 
@@ -139,7 +159,10 @@ impl RuleBook {
     }
 
     pub fn active_of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = (usize, &'a Note)> {
-        self.notes.iter().enumerate().filter(move |(_, n)| n.kind == kind && n.active())
+        self.notes
+            .iter()
+            .enumerate()
+            .filter(move |(_, n)| n.kind == kind && n.active())
     }
 }
 
@@ -360,23 +383,64 @@ pub struct ModelCall {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
-    Start { identity: RunIdentity, state: State },
-    Action { turn: u32, actor: String, text: String },
-    Applicability { turn: u32, found: Applicability },
+    Start {
+        identity: RunIdentity,
+        state: State,
+    },
+    Action {
+        turn: u32,
+        actor: String,
+        text: String,
+    },
+    Applicability {
+        turn: u32,
+        found: Applicability,
+    },
     /// The engine's judgement of a GM ruling, with the reason.
-    Enforcement { turn: u32, accepted: bool, basis: String },
-    Decision { turn: u32, decision: Option<Decision> },
-    Resolution { turn: u32, resolution: Box<Resolution> },
-    Finding { turn: u32, origin: Origin, detail: String, action: String },
-    ModelCall { turn: u32, call: ModelCall },
-    Narration { turn: u32, text: String },
-    Ending { turn: u32, text: String },
-    Stopped { turn: u32, reason: String },
+    Enforcement {
+        turn: u32,
+        accepted: bool,
+        basis: String,
+    },
+    Decision {
+        turn: u32,
+        decision: Option<Decision>,
+    },
+    Resolution {
+        turn: u32,
+        resolution: Box<Resolution>,
+    },
+    Finding {
+        turn: u32,
+        origin: Origin,
+        detail: String,
+        action: String,
+    },
+    ModelCall {
+        turn: u32,
+        call: ModelCall,
+    },
+    Narration {
+        turn: u32,
+        text: String,
+    },
+    Ending {
+        turn: u32,
+        text: String,
+    },
+    Stopped {
+        turn: u32,
+        reason: String,
+    },
 }
 
 /// Whole numbers print without a decimal point.
 pub fn number(v: f64) -> Value {
-    if v.fract() == 0.0 && v.abs() < 9e15 { Value::from(v as i64) } else { Value::from(v) }
+    if v.fract() == 0.0 && v.abs() < 9e15 {
+        Value::from(v as i64)
+    } else {
+        Value::from(v)
+    }
 }
 
 #[cfg(test)]
@@ -385,7 +449,12 @@ mod tests {
 
     #[test]
     fn link_names() {
-        for (link, name) in [("[[Cover]]", "Cover"), ("[[Cover|x]]", "Cover"), ("[[Cover#A|x]]", "Cover"), ("d20", "d20")] {
+        for (link, name) in [
+            ("[[Cover]]", "Cover"),
+            ("[[Cover|x]]", "Cover"),
+            ("[[Cover#A|x]]", "Cover"),
+            ("d20", "d20"),
+        ] {
             assert_eq!(link_name(link), name);
         }
         assert_eq!(key("  Dim   LIGHT "), "dim light");

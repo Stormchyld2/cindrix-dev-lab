@@ -10,9 +10,19 @@ use devlab_mechanics::spec::{Mechanic, Rule};
 
 pub fn check(engine: &Engine) -> Vec<Issue> {
     let mut found = vec![];
-    for kind in ["mechanic", "condition", "resolution", "exemption", "inventory"] {
+    for kind in [
+        "mechanic",
+        "condition",
+        "resolution",
+        "exemption",
+        "inventory",
+    ] {
         for (_, note) in engine.book.active_of(kind) {
-            let mut c = Checker { engine, note, found: &mut found };
+            let mut c = Checker {
+                engine,
+                note,
+                found: &mut found,
+            };
             // By path, so that a note is still checked when its id is claimed twice.
             match engine.rule(note.path.trim_end_matches(".md")) {
                 Ok((_, rule)) => c.rule(rule),
@@ -20,13 +30,30 @@ pub fn check(engine: &Engine) -> Vec<Issue> {
             }
         }
     }
-    let listed: HashSet<&str> = engine.book.active_of("inventory")
+    let listed: HashSet<&str> = engine
+        .book
+        .active_of("inventory")
         .filter_map(|(_, n)| engine.rule(n.path.trim_end_matches(".md")).ok())
-        .flat_map(|(_, r)| if let Rule::Inventory(e) = r { e.as_slice() } else { &[] })
-        .filter_map(|e| engine.rule(&e.rule).ok()).map(|(n, _)| n.id.as_str()).collect();
+        .flat_map(|(_, r)| {
+            if let Rule::Inventory(e) = r {
+                e.as_slice()
+            } else {
+                &[]
+            }
+        })
+        .filter_map(|e| engine.rule(&e.rule).ok())
+        .map(|(n, _)| n.id.as_str())
+        .collect();
     if engine.book.active_of("inventory").next().is_some() {
-        for (n, _) in engine.mechanics().filter(|(n, _)| !listed.contains(n.id.as_str())) {
-            found.push(Issue { kind: "not in inventory".into(), location: n.path.clone(), detail: format!("{} is executable, but no inventory lists it", n.title) });
+        for (n, _) in engine
+            .mechanics()
+            .filter(|(n, _)| !listed.contains(n.id.as_str()))
+        {
+            found.push(Issue {
+                kind: "not in inventory".into(),
+                location: n.path.clone(),
+                detail: format!("{} is executable, but no inventory lists it", n.title),
+            });
         }
     }
     found
@@ -40,19 +67,30 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn add(&mut self, kind: &str, detail: String) {
-        self.found.push(Issue { kind: kind.into(), location: self.note.path.clone(), detail });
+        self.found.push(Issue {
+            kind: kind.into(),
+            location: self.note.path.clone(),
+            detail,
+        });
     }
 
     /// Reports names that nothing defines, which are usually misspellings.
     fn formula(&mut self, what: &str, f: &Formula, locals: &HashSet<&str>) {
         for name in f.names() {
             let known = match name.split_once('.') {
-                Some(("actor" | "target", path)) => self.engine.state.values().any(|s| read_path(s, path).is_some()),
+                Some(("actor" | "target", path)) => self
+                    .engine
+                    .state
+                    .values()
+                    .any(|s| read_path(s, path).is_some()),
                 Some(_) => false,
                 None => locals.contains(name),
             };
             if !known {
-                self.add("unknown value", format!("{what} uses {name}, which nothing defines"));
+                self.add(
+                    "unknown value",
+                    format!("{what} uses {name}, which nothing defines"),
+                );
             }
         }
     }
@@ -79,8 +117,17 @@ impl Checker<'_> {
                 for e in entries {
                     match self.engine.rule(&e.rule) {
                         Ok((_, Rule::Mechanic(_))) => {}
-                        Ok((n, _)) => self.add("missing executable definition", format!("'{}' is a {}, not a mechanic ({})", n.title, n.kind, e.source)),
-                        Err((_, why)) => self.add("missing executable definition", format!("{why} ({})", e.source)),
+                        Ok((n, _)) => self.add(
+                            "missing executable definition",
+                            format!(
+                                "'{}' is a {}, not a mechanic ({})",
+                                n.title, n.kind, e.source
+                            ),
+                        ),
+                        Err((_, why)) => self.add(
+                            "missing executable definition",
+                            format!("{why} ({})", e.source),
+                        ),
                     }
                 }
             }
@@ -89,9 +136,17 @@ impl Checker<'_> {
 
     fn mechanic(&mut self, m: &Mechanic) {
         if m.triggers.is_empty() {
-            self.add("no triggers", "only its name can make this mechanic mandatory".into());
+            self.add(
+                "no triggers",
+                "only its name can make this mechanic mandatory".into(),
+            );
         }
-        let mut problems: Vec<String> = m.expects.iter().filter_map(|e| self.engine.rule(e).err()).map(|e| e.1).collect();
+        let mut problems: Vec<String> = m
+            .expects
+            .iter()
+            .filter_map(|e| self.engine.rule(e).err())
+            .map(|e| e.1)
+            .collect();
         let ladder = m.resolution.as_ref().map(|r| self.engine.ladder(r));
         if let Some(Err((_, why))) = &ladder {
             problems.push(why.clone());
@@ -127,11 +182,29 @@ impl Checker<'_> {
         }
 
         if let Some(Ok((_, ladder))) = ladder {
-            let covered: HashSet<String> = m.effects.iter().flat_map(|e| &e.outcome).map(|o| key(o)).collect();
+            let covered: HashSet<String> = m
+                .effects
+                .iter()
+                .flat_map(|e| &e.outcome)
+                .map(|o| key(o))
+                .collect();
             for o in &ladder.outcomes {
-                let group = if o.success { "any success" } else { "any failure" };
-                if !["always", group, &key(&o.name)].iter().any(|n| covered.contains(*n)) {
-                    self.add("undefined outcome", format!("{} does not say what happens on: {}", self.note.title, o.name));
+                let group = if o.success {
+                    "any success"
+                } else {
+                    "any failure"
+                };
+                if !["always", group, &key(&o.name)]
+                    .iter()
+                    .any(|n| covered.contains(*n))
+                {
+                    self.add(
+                        "undefined outcome",
+                        format!(
+                            "{} does not say what happens on: {}",
+                            self.note.title, o.name
+                        ),
+                    );
                 }
             }
         }

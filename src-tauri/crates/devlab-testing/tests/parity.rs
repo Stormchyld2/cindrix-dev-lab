@@ -36,11 +36,16 @@ struct Case {
 }
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures")
+        .join(name)
 }
 
 fn expected() -> Expected {
-    serde_json::from_str(&std::fs::read_to_string(fixture("expected/python-prototype.json")).unwrap()).unwrap()
+    serde_json::from_str(
+        &std::fs::read_to_string(fixture("expected/python-prototype.json")).unwrap(),
+    )
+    .unwrap()
 }
 
 /// Same shape as the fixture, with every number as a float: Python writes 5 where we hold 5.0.
@@ -48,7 +53,13 @@ fn slim(r: &Resolution) -> Value {
     let mut v = serde_json::to_value(r).unwrap();
     let o = v.as_object_mut().unwrap();
     o.remove("reason");
-    o.insert("coverage".into(), r.coverage.iter().map(|c| json!([c.rule, c.status])).collect());
+    o.insert(
+        "coverage".into(),
+        r.coverage
+            .iter()
+            .map(|c| json!([c.rule, c.status]))
+            .collect(),
+    );
     floats(v)
 }
 
@@ -72,7 +83,15 @@ fn whole_sessions_match() {
             events.borrow_mut().push(e.clone());
             Ok(())
         };
-        let mut s = Session::new(&vault, "last-light", &mut gm, 0, Dice::replay(run.dice.clone()), Box::new(sink)).unwrap();
+        let mut s = Session::new(
+            &vault,
+            "last-light",
+            &mut gm,
+            0,
+            Dice::replay(run.dice.clone()),
+            Box::new(sink),
+        )
+        .unwrap();
         for action in s.scenario.script.clone() {
             if s.ending.is_none() {
                 s.play(&action).unwrap();
@@ -91,7 +110,11 @@ fn whole_sessions_match() {
             }
         }
         assert_eq!(findings, run.findings, "run {i}");
-        assert_eq!(got, run.resolutions.into_iter().map(floats).collect::<Vec<_>>(), "run {i}");
+        assert_eq!(
+            got,
+            run.resolutions.into_iter().map(floats).collect::<Vec<_>>(),
+            "run {i}"
+        );
     }
 }
 

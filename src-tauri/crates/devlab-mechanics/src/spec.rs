@@ -9,20 +9,27 @@ use serde_json::Value;
 use crate::formula::Formula;
 
 /// Accepts one item, a list, or nothing.
-fn many<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+fn many<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Vec<T>, D::Error> {
     let items = match Value::deserialize(d)? {
         Value::Null => vec![],
         Value::Array(a) => a,
         v => vec![v],
     };
-    items.into_iter().map(|v| T::deserialize(v).map_err(D::Error::custom)).collect()
+    items
+        .into_iter()
+        .map(|v| T::deserialize(v).map_err(D::Error::custom))
+        .collect()
 }
 
 fn label<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     match Value::deserialize(d)? {
         Value::String(s) => Ok(Some(s)),
         v @ (Value::Number(_) | Value::Bool(_)) => Ok(Some(v.to_string())),
-        v => Err(D::Error::custom(format!("expected a choice name, found {v}"))),
+        v => Err(D::Error::custom(format!(
+            "expected a choice name, found {v}"
+        ))),
     }
 }
 
@@ -82,7 +89,9 @@ pub struct Requirement {
 
 impl Requirement {
     pub fn reason(&self) -> String {
-        self.reason.clone().unwrap_or_else(|| format!("requires {}", self.when))
+        self.reason
+            .clone()
+            .unwrap_or_else(|| format!("requires {}", self.when))
     }
 }
 
@@ -133,7 +142,11 @@ impl<'de> Deserialize<'de> for Step {
             return Err(bad("effects may only change actor or target"));
         }
         let formula = Formula::parse(right).map_err(D::Error::custom)?;
-        Ok(Step { path: path.into(), op, formula })
+        Ok(Step {
+            path: path.into(),
+            op,
+            formula,
+        })
     }
 }
 
@@ -194,10 +207,18 @@ pub enum Rule {
 
 /// `None`: not a rule. `Some(Ok(None))`: a rule in prose only. `Some(Err)`: a faulty definition.
 pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
-    fn read<T: serde::de::DeserializeOwned>(v: &Value, wrap: fn(T) -> Rule) -> Result<Option<Rule>, String> {
-        T::deserialize(v).map(|t| Some(wrap(t))).map_err(|e| e.to_string())
+    fn read<T: serde::de::DeserializeOwned>(
+        v: &Value,
+        wrap: fn(T) -> Rule,
+    ) -> Result<Option<Rule>, String> {
+        T::deserialize(v)
+            .map(|t| Some(wrap(t)))
+            .map_err(|e| e.to_string())
     }
-    if !matches!(note.kind.as_str(), "mechanic" | "condition" | "resolution" | "exemption" | "inventory") {
+    if !matches!(
+        note.kind.as_str(),
+        "mechanic" | "condition" | "resolution" | "exemption" | "inventory"
+    ) {
         return None;
     }
     let Some(block) = note.meta.get(&note.kind).filter(|b| !b.is_null()) else {
@@ -223,5 +244,8 @@ pub fn compile(note: &Note) -> Option<Result<Option<Rule>, String>> {
 
 /// Compiled rules, parallel to `book.notes`.
 pub fn compile_all(book: &RuleBook) -> Vec<Option<Result<Option<Rule>, String>>> {
-    book.notes.iter().map(|n| if n.active() { compile(n) } else { None }).collect()
+    book.notes
+        .iter()
+        .map(|n| if n.active() { compile(n) } else { None })
+        .collect()
 }

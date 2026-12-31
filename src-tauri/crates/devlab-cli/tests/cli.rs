@@ -3,18 +3,45 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn fixture(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures").join(name)
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures")
+        .join(name)
 }
 
 fn devlab(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_devlab")).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_devlab"))
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 fn play(out: &Path, script: &Path) -> (Output, PathBuf) {
-    let before: Vec<_> = fs::read_dir(out).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
-    let (vault, out_s, script) = (fixture("synthetic-vault"), out.to_str().unwrap(), script.to_str().unwrap());
-    let r = devlab(&["play", vault.to_str().unwrap(), "last-light", "--gm", "scripted", "--script", script, "--seed", "5", "--out", out_s]);
-    let dir = fs::read_dir(out).unwrap().map(|e| e.unwrap().path()).find(|p| !before.contains(p)).unwrap();
+    let before: Vec<_> = fs::read_dir(out)
+        .map(|d| d.map(|e| e.unwrap().path()).collect())
+        .unwrap_or_default();
+    let (vault, out_s, script) = (
+        fixture("synthetic-vault"),
+        out.to_str().unwrap(),
+        script.to_str().unwrap(),
+    );
+    let r = devlab(&[
+        "play",
+        vault.to_str().unwrap(),
+        "last-light",
+        "--gm",
+        "scripted",
+        "--script",
+        script,
+        "--seed",
+        "5",
+        "--out",
+        out_s,
+    ]);
+    let dir = fs::read_dir(out)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| !before.contains(p))
+        .unwrap();
     (r, dir)
 }
 
@@ -23,13 +50,27 @@ fn demo_reports_the_planted_gaps_and_repeats_exactly() {
     let out = tempfile::tempdir().unwrap();
     let script = fixture("scenarios/last_light.json");
     let (first, a) = play(out.path(), &script);
-    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
     let (_, b) = play(out.path(), &script);
     for file in ["events.jsonl", "lab_report.md"] {
-        assert_eq!(fs::read_to_string(a.join(file)).unwrap(), fs::read_to_string(b.join(file)).unwrap(), "{file}");
+        assert_eq!(
+            fs::read_to_string(a.join(file)).unwrap(),
+            fs::read_to_string(b.join(file)).unwrap(),
+            "{file}"
+        );
     }
     let report = fs::read_to_string(a.join("lab_report.md")).unwrap();
-    for text in ["GAPS FOUND", "Morale", "grappling", "scripted (no AI)", "critical failure"] {
+    for text in [
+        "GAPS FOUND",
+        "Morale",
+        "grappling",
+        "scripted (no AI)",
+        "critical failure",
+    ] {
         assert!(report.contains(text), "{text}");
     }
 }
@@ -41,14 +82,31 @@ fn a_run_that_stops_early_is_reported_as_incomplete() {
     fs::write(&script, "{\"decisions\": []}").unwrap();
     let (r, dir) = play(&out.path().join("runs"), &script);
     assert_eq!(r.status.code(), Some(1));
-    assert!(fs::read_to_string(dir.join("lab_report.md")).unwrap().contains("INCOMPLETE"));
+    assert!(
+        fs::read_to_string(dir.join("lab_report.md"))
+            .unwrap()
+            .contains("INCOMPLETE")
+    );
 }
 
 #[test]
 fn refuses_to_write_into_the_vault() {
     let vault = fixture("synthetic-vault");
-    let (v, s) = (vault.to_str().unwrap(), fixture("scenarios/last_light.json"));
-    let r = devlab(&["play", v, "last-light", "--gm", "scripted", "--script", s.to_str().unwrap(), "--out", vault.join("runs").to_str().unwrap()]);
+    let (v, s) = (
+        vault.to_str().unwrap(),
+        fixture("scenarios/last_light.json"),
+    );
+    let r = devlab(&[
+        "play",
+        v,
+        "last-light",
+        "--gm",
+        "scripted",
+        "--script",
+        s.to_str().unwrap(),
+        "--out",
+        vault.join("runs").to_str().unwrap(),
+    ]);
     assert_eq!(r.status.code(), Some(2));
     assert!(!vault.join("runs").exists());
 }
@@ -65,19 +123,36 @@ fn strict_check_fails_on_issues() {
 fn authority_links_and_identify_commands() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("Old")).unwrap();
-    fs::write(dir.path().join("Old/README.md"), "No longer in force.\n\n[gone, really](<missing, file.md>)").unwrap();
+    fs::write(
+        dir.path().join("Old/README.md"),
+        "No longer in force.\n\n[gone, really](<missing, file.md>)",
+    )
+    .unwrap();
     fs::write(dir.path().join("Rule.md"), "force").unwrap();
     let profile = dir.path().join("authority.json");
     fs::write(&profile, r#"{"name": "mine", "paths": [{"path": "Old", "class": "archived", "declared_in": "Old/README.md", "quote": "No longer in force."}]}"#).unwrap();
     let (v, p) = (dir.path().to_str().unwrap(), profile.to_str().unwrap());
     let text = |args: &[&str]| String::from_utf8(devlab(args).stdout).unwrap();
 
-    assert!(text(&["check", v, "--authority", p]).contains("authority (mine): 1 active, 1 archived"));
+    assert!(
+        text(&["check", v, "--authority", p]).contains("authority (mine): 1 active, 1 archived")
+    );
     assert!(!text(&["search", v, "force", "--authority", p]).contains("Old/"));
-    assert!(text(&["search", v, "force", "--history", "--authority", p]).contains("[archived] Old/README.md"));
+    assert!(
+        text(&["search", v, "force", "--history", "--authority", p])
+            .contains("[archived] Old/README.md")
+    );
     let links = text(&["links", v, "--authority", p]);
-    assert_eq!(links.lines().nth(1), Some(r#"Old/README.md,archived,3,"missing, file.md","Old/missing, file.md",no such file,"#));
+    assert_eq!(
+        links.lines().nth(1),
+        Some(r#"Old/README.md,archived,3,"missing, file.md","Old/missing, file.md",no such file,"#)
+    );
     let sample = fixture("synthetic-vault");
     assert!(text(&["identify", sample.to_str().unwrap(), "I shoot"]).contains("ranged-attack"));
-    assert_eq!(devlab(&["check", v, "--authority", "nowhere.json"]).status.code(), Some(2));
+    assert_eq!(
+        devlab(&["check", v, "--authority", "nowhere.json"])
+            .status
+            .code(),
+        Some(2)
+    );
 }

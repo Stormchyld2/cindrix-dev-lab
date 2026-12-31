@@ -18,7 +18,12 @@ pub struct Reply<T> {
 /// An `Err` means the model gave nothing usable. It is never evidence about the ruleset.
 pub trait Provider {
     fn name(&self) -> String;
-    fn decide(&mut self, system: &str, prompt: &str, schema: &Value) -> Result<Reply<Value>, String>;
+    fn decide(
+        &mut self,
+        system: &str,
+        prompt: &str,
+        schema: &Value,
+    ) -> Result<Reply<Value>, String>;
     fn narrate(&mut self, system: &str, prompt: &str) -> Result<Reply<String>, String>;
 }
 
@@ -40,12 +45,18 @@ impl Provider for Scripted {
     }
 
     fn decide(&mut self, _: &str, _: &str, _: &Value) -> Result<Reply<Value>, String> {
-        let value = self.decisions.pop_front().ok_or("the script has no more decisions")?;
+        let value = self
+            .decisions
+            .pop_front()
+            .ok_or("the script has no more decisions")?;
         Ok(Reply { value, call: None })
     }
 
     fn narrate(&mut self, _: &str, _: &str) -> Result<Reply<String>, String> {
-        Ok(Reply { value: String::new(), call: None }) // the host's plain summary is enough
+        Ok(Reply {
+            value: String::new(),
+            call: None,
+        }) // the host's plain summary is enough
     }
 }
 
@@ -60,14 +71,20 @@ const MAX_TOKENS: u32 = 1024;
 const TIMEOUT: Duration = Duration::from_secs(600);
 
 fn is_loopback(host: &str) -> bool {
-    host == "localhost" || host == "[::1]" || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+    host == "localhost"
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 impl LocalServer {
     /// `base` is the API root, such as `http://127.0.0.1:8080/v1`. Vault text goes to this address,
     /// so other machines are refused unless `allow_remote` is set.
     pub fn new(base: &str, model: &str, allow_remote: bool) -> Result<Self, String> {
-        let rest = base.strip_prefix("http://").ok_or("the server address must start with http://")?;
+        let rest = base
+            .strip_prefix("http://")
+            .ok_or("the server address must start with http://")?;
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
         let host = match authority.rsplit_once(':') {
             Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
@@ -77,11 +94,17 @@ impl LocalServer {
             return Err(format!("cannot read the server address '{base}'"));
         }
         if !allow_remote && !is_loopback(&host.to_ascii_lowercase()) {
-            return Err(format!("{host} is not this computer; add --allow-remote to send vault text there"));
+            return Err(format!(
+                "{host} is not this computer; add --allow-remote to send vault text there"
+            ));
         }
         // No proxy and no redirects: requests go to the named address or nowhere.
         let config = ureq::Agent::config_builder()
-            .proxy(None).max_redirects(0).http_status_as_error(false).timeout_global(Some(TIMEOUT)).build();
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(TIMEOUT))
+            .build();
         Ok(Self {
             agent: config.into(),
             url: format!("{}/chat/completions", base.trim_end_matches('/')),
@@ -89,7 +112,12 @@ impl LocalServer {
         })
     }
 
-    fn ask(&self, system: &str, prompt: &str, format: Option<&Value>) -> Result<Reply<String>, String> {
+    fn ask(
+        &self,
+        system: &str,
+        prompt: &str,
+        format: Option<&Value>,
+    ) -> Result<Reply<String>, String> {
         let mut body = json!({
             "model": self.model, "max_tokens": MAX_TOKENS, "stream": false,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
@@ -100,20 +128,29 @@ impl LocalServer {
                 "json_schema": {"name": "ruling", "strict": true, "schema": schema}});
         }
         let began = Instant::now();
-        let mut response = self.agent.post(&self.url).send_json(&body)
+        let mut response = self
+            .agent
+            .post(&self.url)
+            .send_json(&body)
             .map_err(|e| format!("could not reach the model server at {}: {e}", self.url))?;
         let status = response.status();
-        let text = response.body_mut().read_to_string().map_err(|e| format!("the model server's reply broke off: {e}"))?;
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("the model server's reply broke off: {e}"))?;
         if !status.is_success() {
             let short: String = text.chars().take(300).collect();
             return Err(format!("the model server returned HTTP {status}: {short}"));
         }
-        let v: Value = serde_json::from_str(&text).map_err(|e| format!("the model server sent invalid JSON: {e}"))?;
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("the model server sent invalid JSON: {e}"))?;
         let choice = &v["choices"][0];
         if let Some(why) = choice["finish_reason"].as_str().filter(|&w| w != "stop") {
             return Err(format!("the model stopped early: {why}"));
         }
-        let content = choice["message"]["content"].as_str().ok_or("the model server sent no text")?;
+        let content = choice["message"]["content"]
+            .as_str()
+            .ok_or("the model server sent no text")?;
         let tokens = |k: &str| v["usage"][k].as_u64().unwrap_or(0);
         Ok(Reply {
             value: content.trim().into(),
@@ -131,11 +168,19 @@ impl Provider for LocalServer {
         format!("{} at {}", self.model, self.url)
     }
 
-    fn decide(&mut self, system: &str, prompt: &str, schema: &Value) -> Result<Reply<Value>, String> {
+    fn decide(
+        &mut self,
+        system: &str,
+        prompt: &str,
+        schema: &Value,
+    ) -> Result<Reply<Value>, String> {
         let r = self.ask(system, prompt, Some(schema))?;
         // Text that is not JSON goes back as a string; the host rejects it and may retry.
         let value = serde_json::from_str(&r.value).unwrap_or(Value::String(r.value));
-        Ok(Reply { value, call: r.call })
+        Ok(Reply {
+            value,
+            call: r.call,
+        })
     }
 
     fn narrate(&mut self, system: &str, prompt: &str) -> Result<Reply<String>, String> {
@@ -169,7 +214,12 @@ mod tests {
                 let mut sent = vec![0; length];
                 reader.read_exact(&mut sent).unwrap();
                 seen.push(serde_json::from_slice(&sent).unwrap());
-                write!(reader.get_mut(), "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+                write!(
+                    reader.get_mut(),
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
             }
             seen
         });
@@ -178,7 +228,8 @@ mod tests {
 
     fn chat(content: &str, finish: &str) -> String {
         json!({"choices": [{"message": {"content": content}, "finish_reason": finish}],
-               "usage": {"prompt_tokens": 12, "completion_tokens": 3}}).to_string()
+               "usage": {"prompt_tokens": 12, "completion_tokens": 3}})
+        .to_string()
     }
 
     #[test]
@@ -190,24 +241,50 @@ mod tests {
             ("500 Oops", "model not loaded".into()),
         ]);
         let mut p = LocalServer::new(&url, "lorekeeper", false).unwrap();
-        let r = p.decide("sys", "prompt", &json!({"type": "object"})).unwrap();
+        let r = p
+            .decide("sys", "prompt", &json!({"type": "object"}))
+            .unwrap();
         assert_eq!(r.value, json!({"a": 1}));
         assert_eq!(r.call.unwrap().input_tokens, 12);
-        assert_eq!(p.decide("s", "p", &json!({})).unwrap().value, json!("not json"));
+        assert_eq!(
+            p.decide("s", "p", &json!({})).unwrap().value,
+            json!("not json")
+        );
         assert!(p.narrate("s", "p").err().unwrap().contains("length"));
-        assert!(p.narrate("s", "p").err().unwrap().contains("model not loaded"));
+        assert!(
+            p.narrate("s", "p")
+                .err()
+                .unwrap()
+                .contains("model not loaded")
+        );
         let seen = handle.join().unwrap();
-        assert_eq!(seen[0]["response_format"]["json_schema"]["schema"]["type"], "object");
+        assert_eq!(
+            seen[0]["response_format"]["json_schema"]["schema"]["type"],
+            "object"
+        );
         assert_eq!(seen[0]["messages"][0]["content"], "sys");
         assert!(seen[2].get("response_format").is_none());
     }
 
     #[test]
     fn stays_on_this_computer_unless_told_otherwise() {
-        for ok in ["http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://[::1]:1234/v1", "http://LOCALHOST/v1"] {
+        for ok in [
+            "http://localhost:11434/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://[::1]:1234/v1",
+            "http://LOCALHOST/v1",
+        ] {
             assert!(LocalServer::new(ok, "m", false).is_ok(), "{ok}");
         }
-        for bad in ["http://192.168.1.5:8080/v1", "http://localhost.evil.com/v1", "http://127.0.0.1@evil.com/v1", "http://127.0.0.1.evil.com", "https://api.example.com", "http://", "localhost:80"] {
+        for bad in [
+            "http://192.168.1.5:8080/v1",
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.1@evil.com/v1",
+            "http://127.0.0.1.evil.com",
+            "https://api.example.com",
+            "http://",
+            "localhost:80",
+        ] {
             assert!(LocalServer::new(bad, "m", false).is_err(), "{bad}");
         }
         assert!(LocalServer::new("http://192.168.1.5:8080/v1", "m", true).is_ok());

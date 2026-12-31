@@ -64,12 +64,26 @@ pub trait Lookup {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Op {
-    Add, Sub, Mul, Div, Lt, Le, Gt, Ge, Eq, Ne, And, Or,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    And,
+    Or,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Func {
-    Floor, Ceil, Min, Max,
+    Floor,
+    Ceil,
+    Min,
+    Max,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,10 +127,18 @@ impl Formula {
         if tokens.len() > MAX_TOKENS {
             return Err(format!("formula is too long ({} parts)", tokens.len()));
         }
-        let mut p = Parser { text, tokens, at: 0, depth: 0 };
+        let mut p = Parser {
+            text,
+            tokens,
+            at: 0,
+            depth: 0,
+        };
         let node = p.level(0)?;
         match p.peek() {
-            Tok::End => Ok(Self { text: text.trim().into(), node }),
+            Tok::End => Ok(Self {
+                text: text.trim().into(),
+                node,
+            }),
             t => Err(format!("unexpected {t} in '{text}'")),
         }
     }
@@ -157,8 +179,12 @@ fn eval(node: &Node, env: &dyn Lookup, dice: &mut Option<&mut Dice>) -> Result<V
         }
         Node::Neg(a) => Val::Num(-eval(a, env, dice)?.num()?),
         Node::Not(a) => Val::Bool(!eval(a, env, dice)?.truthy()),
-        Node::Bin(Op::And, a, b) => Val::Bool(eval(a, env, dice)?.truthy() && eval(b, env, dice)?.truthy()),
-        Node::Bin(Op::Or, a, b) => Val::Bool(eval(a, env, dice)?.truthy() || eval(b, env, dice)?.truthy()),
+        Node::Bin(Op::And, a, b) => {
+            Val::Bool(eval(a, env, dice)?.truthy() && eval(b, env, dice)?.truthy())
+        }
+        Node::Bin(Op::Or, a, b) => {
+            Val::Bool(eval(a, env, dice)?.truthy() || eval(b, env, dice)?.truthy())
+        }
         Node::Bin(op, a, b) => {
             let (a, b) = (eval(a, env, dice)?, eval(b, env, dice)?);
             if let Op::Eq | Op::Ne = op {
@@ -220,25 +246,35 @@ impl fmt::Display for Tok {
 }
 
 fn tokenize(text: &str) -> Result<Vec<Tok>, String> {
-    const SYMBOLS: [&str; 14] = ["<=", ">=", "==", "!=", "<", ">", "-", "+", "*", "/", "(", ")", ",", "="];
+    const SYMBOLS: [&str; 14] = [
+        "<=", ">=", "==", "!=", "<", ">", "-", "+", "*", "/", "(", ")", ",", "=",
+    ];
     let (mut out, mut rest) = (vec![], text.trim_start());
     while let Some(c) = rest.chars().next() {
         let bad = || format!("cannot read '{rest}' in '{text}'");
         let len = if c.is_ascii_alphanumeric() || c == '_' {
-            let len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).unwrap_or(rest.len());
+            let len = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+                .unwrap_or(rest.len());
             let word = &rest[..len];
             out.push(if let Some(d) = dice_word(word) {
                 d
             } else if c.is_ascii_digit() {
-                let plain = word.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !word.ends_with('.');
+                let plain =
+                    word.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !word.ends_with('.');
                 Tok::Num(plain.then(|| word.parse().ok()).flatten().ok_or_else(bad)?)
             } else {
-                let ok = word.split('.').all(|p| p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
+                let ok = word
+                    .split('.')
+                    .all(|p| p.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
                 Tok::Word(ok.then(|| word.to_string()).ok_or_else(bad)?)
             });
             len
         } else {
-            let sym = SYMBOLS.into_iter().find(|s| *s != "=" && rest.starts_with(s)).ok_or_else(bad)?;
+            let sym = SYMBOLS
+                .into_iter()
+                .find(|s| *s != "=" && rest.starts_with(s))
+                .ok_or_else(bad)?;
             out.push(Tok::Sym(sym));
             sym.len()
         };
@@ -250,7 +286,12 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, String> {
 /// Reads `2d6`, `d20`, `4d6kh3`. Anything else is not dice.
 fn dice_word(word: &str) -> Option<Tok> {
     let (count, rest) = word.split_once('d')?;
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<u32>().ok()).flatten();
+    let digits = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse::<u32>().ok())
+            .flatten()
+    };
     let count = if count.is_empty() { 1 } else { digits(count)? };
     let (sides, keep) = if let Some((s, n)) = rest.split_once("kh") {
         (s, Keep::High(digits(n)?))
@@ -273,7 +314,14 @@ struct Parser<'a> {
 const LEVELS: [&[(&str, Op)]; 5] = [
     &[("or", Op::Or)],
     &[("and", Op::And)],
-    &[("<=", Op::Le), (">=", Op::Ge), ("==", Op::Eq), ("!=", Op::Ne), ("<", Op::Lt), (">", Op::Gt)],
+    &[
+        ("<=", Op::Le),
+        (">=", Op::Ge),
+        ("==", Op::Eq),
+        ("!=", Op::Ne),
+        ("<", Op::Lt),
+        (">", Op::Gt),
+    ],
     &[("+", Op::Add), ("-", Op::Sub)],
     &[("*", Op::Mul), ("/", Op::Div)],
 ];
@@ -295,11 +343,18 @@ impl Parser<'_> {
     }
 
     fn need(&mut self, what: &str) -> Result<(), String> {
-        if self.take(what) { Ok(()) } else { Err(format!("expected '{what}' in '{}'", self.text)) }
+        if self.take(what) {
+            Ok(())
+        } else {
+            Err(format!("expected '{what}' in '{}'", self.text))
+        }
     }
 
     /// Runs `inner` one level deeper, so nesting is bounded however it is written.
-    fn nested(&mut self, inner: impl FnOnce(&mut Self) -> Result<Node, String>) -> Result<Node, String> {
+    fn nested(
+        &mut self,
+        inner: impl FnOnce(&mut Self) -> Result<Node, String>,
+    ) -> Result<Node, String> {
         if self.depth >= MAX_DEPTH {
             return Err("formula is nested too deeply".into());
         }
@@ -310,7 +365,9 @@ impl Parser<'_> {
     }
 
     fn level(&mut self, n: usize) -> Result<Node, String> {
-        let Some(ops) = LEVELS.get(n) else { return self.unary() };
+        let Some(ops) = LEVELS.get(n) else {
+            return self.unary();
+        };
         if n == COMPARE && self.take("not") {
             return Ok(Node::Not(Box::new(self.nested(|p| p.level(COMPARE))?)));
         }
@@ -325,7 +382,11 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Result<Node, String> {
-        if self.take("-") { Ok(Node::Neg(Box::new(self.nested(Self::unary)?))) } else { self.atom() }
+        if self.take("-") {
+            Ok(Node::Neg(Box::new(self.nested(Self::unary)?)))
+        } else {
+            self.atom()
+        }
     }
 
     fn atom(&mut self) -> Result<Node, String> {
@@ -384,9 +445,19 @@ mod tests {
     #[test]
     fn arithmetic_and_logic() {
         for (text, want) in [
-            ("2 + 3 * 4", 14.0), ("(2 + 3) * 4", 20.0), ("10 - 3 - 2", 5.0), ("-2 + 5", 3.0), ("10-3", 7.0),
-            ("floor(7 / 2)", 3.0), ("max(0, 3 - 5)", 0.0), ("1 < 2 and not 3 < 2", 1.0), ("a.b * 2", 14.0),
-            ("not a.b == 7 or 1 > 2", 0.0), ("lit == 3", 0.0), ("true", 1.0), ("0.5 * 3", 1.5),
+            ("2 + 3 * 4", 14.0),
+            ("(2 + 3) * 4", 20.0),
+            ("10 - 3 - 2", 5.0),
+            ("-2 + 5", 3.0),
+            ("10-3", 7.0),
+            ("floor(7 / 2)", 3.0),
+            ("max(0, 3 - 5)", 0.0),
+            ("1 < 2 and not 3 < 2", 1.0),
+            ("a.b * 2", 14.0),
+            ("not a.b == 7 or 1 > 2", 0.0),
+            ("lit == 3", 0.0),
+            ("true", 1.0),
+            ("0.5 * 3", 1.5),
         ] {
             let got = Formula::parse(text).unwrap().eval(&Seven, None).unwrap();
             assert_eq!(got.num().unwrap(), want, "{text}");
@@ -395,7 +466,22 @@ mod tests {
 
     #[test]
     fn bad_formulas_are_refused_when_parsed() {
-        for text in ["", "2 +", "__import__('os')", "2 ** 9", "foo(1)", "1d6x", "1 < 2 < 3", "a..b", "a.1", "(1", "x = 2", "1.2.3", "floor(1, 2)", "é"] {
+        for text in [
+            "",
+            "2 +",
+            "__import__('os')",
+            "2 ** 9",
+            "foo(1)",
+            "1d6x",
+            "1 < 2 < 3",
+            "a..b",
+            "a.1",
+            "(1",
+            "x = 2",
+            "1.2.3",
+            "floor(1, 2)",
+            "é",
+        ] {
             assert!(Formula::parse(text).is_err(), "{text}");
         }
     }
@@ -403,16 +489,35 @@ mod tests {
     #[test]
     fn bad_values_are_refused_when_evaluated() {
         for text in ["1 / 0", "nope", "lit + 1", "1d6"] {
-            assert!(Formula::parse(text).unwrap().eval(&Seven, None).is_err(), "{text}");
+            assert!(
+                Formula::parse(text).unwrap().eval(&Seven, None).is_err(),
+                "{text}"
+            );
         }
-        assert!(Formula::parse("0d6").unwrap().eval(&Seven, Some(&mut Dice::seeded(1))).is_err());
+        assert!(
+            Formula::parse("0d6")
+                .unwrap()
+                .eval(&Seven, Some(&mut Dice::seeded(1)))
+                .is_err()
+        );
     }
 
     #[test]
     fn hostile_nesting_is_an_error_not_a_crash() {
-        for text in ["(".repeat(390), "-".repeat(390) + "1", "not ".repeat(390) + "1", "min(".repeat(190), "1+".repeat(100_000) + "1"] {
+        for text in [
+            "(".repeat(390),
+            "-".repeat(390) + "1",
+            "not ".repeat(390) + "1",
+            "min(".repeat(190),
+            "1+".repeat(100_000) + "1",
+        ] {
             assert!(Formula::parse(&text).is_err());
         }
-        assert!(Formula::parse(&("1+".repeat(190) + "1")).unwrap().eval(&Seven, None).is_ok());
+        assert!(
+            Formula::parse(&("1+".repeat(190) + "1"))
+                .unwrap()
+                .eval(&Seven, None)
+                .is_ok()
+        );
     }
 }

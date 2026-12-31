@@ -8,7 +8,8 @@ use std::collections::HashSet;
 use std::io;
 
 use devlab_contracts::{
-    ActionRequest, Applicability, Decision, Disposition, Event, Origin, Resolution, RunIdentity, Verdict,
+    ActionRequest, Applicability, Decision, Disposition, Event, Origin, Resolution, RunIdentity,
+    Verdict,
 };
 use devlab_intelligence::{Provider, Reply};
 use devlab_knowledge::Vault;
@@ -78,7 +79,16 @@ pub struct Scenario {
 
 impl Scenario {
     fn read(v: &Value) -> Result<Self, String> {
-        let known = ["player", "opponents", "opponent_mechanic", "opponent_params", "opponent_when", "max_turns", "end_when", "script"];
+        let known = [
+            "player",
+            "opponents",
+            "opponent_mechanic",
+            "opponent_params",
+            "opponent_when",
+            "max_turns",
+            "end_when",
+            "script",
+        ];
         let map = v.as_object().ok_or("the scenario block is missing")?;
         if let Some(extra) = map.keys().find(|k| !known.contains(&k.as_str())) {
             return Err(format!("unknown scenario setting '{extra}'"));
@@ -91,26 +101,45 @@ impl Scenario {
         let list = |k: &str| -> Result<Vec<String>, String> {
             match &v[k] {
                 Value::Null => Ok(vec![]),
-                Value::Array(a) => a.iter().map(|i| text(i).ok_or(format!("{k} must be a list of text"))).collect(),
-                one => Ok(vec![text(one).ok_or(format!("{k} must be a list of text"))?]),
+                Value::Array(a) => a
+                    .iter()
+                    .map(|i| text(i).ok_or(format!("{k} must be a list of text")))
+                    .collect(),
+                one => Ok(vec![
+                    text(one).ok_or(format!("{k} must be a list of text"))?,
+                ]),
             }
         };
         let s = Scenario {
             player: text(&v["player"]).ok_or("the scenario names no player")?,
             opponents: list("opponents")?,
             opponent_mechanic: text(&v["opponent_mechanic"]).unwrap_or_default(),
-            opponent_params: v["opponent_params"].as_object().into_iter().flatten()
-                .filter_map(|(k, v)| Some((k.clone(), text(v)?))).collect(),
-            opponent_when: Formula::parse(&text(&v["opponent_when"]).unwrap_or_else(|| "true".into()))?,
+            opponent_params: v["opponent_params"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), text(v)?)))
+                .collect(),
+            opponent_when: Formula::parse(
+                &text(&v["opponent_when"]).unwrap_or_else(|| "true".into()),
+            )?,
             max_turns: match &v["max_turns"] {
                 Value::Null => 20,
-                n => n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("max_turns must be a whole number")?,
+                n => n
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("max_turns must be a whole number")?,
             },
-            end_when: v["end_when"].as_array().into_iter().flatten().map(|e| {
-                let when = text(&e["when"]).ok_or("an end_when entry has no 'when'")?;
-                let result = text(&e["result"]).ok_or("an end_when entry has no 'result'")?;
-                Ok::<_, String>((Formula::parse(&when)?, result))
-            }).collect::<Result<_, _>>()?,
+            end_when: v["end_when"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| {
+                    let when = text(&e["when"]).ok_or("an end_when entry has no 'when'")?;
+                    let result = text(&e["result"]).ok_or("an end_when entry has no 'result'")?;
+                    Ok::<_, String>((Formula::parse(&when)?, result))
+                })
+                .collect::<Result<_, _>>()?,
             script: list("script")?,
         };
         if !s.opponents.is_empty() && s.opponent_mechanic.is_empty() {
@@ -168,27 +197,54 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     /// `sink` receives every event as it happens. If it fails, play stops: no evidence, no test.
     pub fn new(
-        vault: &'a Vault, scenario: &str, provider: &'a mut dyn Provider, seed: u64, dice: Dice, sink: Sink<'a>,
+        vault: &'a Vault,
+        scenario: &str,
+        provider: &'a mut dyn Provider,
+        seed: u64,
+        dice: Dice,
+        sink: Sink<'a>,
     ) -> Result<Self, String> {
         let book = &vault.book;
-        let note = book.get(scenario).filter(|n| n.kind == "scenario")
+        let note = book
+            .get(scenario)
+            .filter(|n| n.kind == "scenario")
             .ok_or_else(|| format!("'{scenario}' is not a single active scenario note"))?;
-        let setup = Scenario::read(note.meta.get("scenario").unwrap_or(&Value::Null)).map_err(|e| format!("{}: {e}", note.path))?;
+        let setup = Scenario::read(note.meta.get("scenario").unwrap_or(&Value::Null))
+            .map_err(|e| format!("{}: {e}", note.path))?;
         let (title, scene, scene_id) = (note.title.clone(), note.body.clone(), note.id.clone());
         let engine = Engine::new(book.clone(), dice);
-        if let Some(id) = std::iter::once(&setup.player).chain(&setup.opponents).find(|id| !engine.state.contains_key(*id)) {
-            return Err(format!("the scenario uses '{id}', which has no active entity note"));
+        if let Some(id) = std::iter::once(&setup.player)
+            .chain(&setup.opponents)
+            .find(|id| !engine.state.contains_key(*id))
+        {
+            return Err(format!(
+                "the scenario uses '{id}', which has no active entity note"
+            ));
         }
         let start = Event::Start {
             identity: RunIdentity {
-                engine: ENGINE_VERSION.into(), rng: RNG_VERSION.into(), seed, vault: vault.fingerprint.clone(),
+                engine: ENGINE_VERSION.into(),
+                rng: RNG_VERSION.into(),
+                seed,
+                vault: vault.fingerprint.clone(),
                 authority: vault.authority.clone(),
-                scenario: scene_id.clone(), provider: provider.name(),
+                scenario: scene_id.clone(),
+                provider: provider.name(),
             },
             state: engine.state.clone(),
         };
         let mut s = Self {
-            vault, engine, scenario: setup, provider, sink, title, scene, scene_id, turn: 0, ending: None, recent: vec![],
+            vault,
+            engine,
+            scenario: setup,
+            provider,
+            sink,
+            title,
+            scene,
+            scene_id,
+            turn: 0,
+            ending: None,
+            recent: vec![],
         };
         s.record(start)?;
         Ok(s)
@@ -207,12 +263,20 @@ impl<'a> Session<'a> {
     }
 
     fn finding(&mut self, origin: Origin, detail: &str, action: &str) -> Result<(), String> {
-        self.record(Event::Finding { turn: self.turn, origin, detail: detail.into(), action: action.into() })
+        self.record(Event::Finding {
+            turn: self.turn,
+            origin,
+            detail: detail.into(),
+            action: action.into(),
+        })
     }
 
     fn unwrap_reply<T>(&mut self, reply: Reply<T>) -> Result<T, String> {
         if let Some(call) = reply.call {
-            self.record(Event::ModelCall { turn: self.turn, call })?;
+            self.record(Event::ModelCall {
+                turn: self.turn,
+                call,
+            })?;
         }
         Ok(reply.value)
     }
@@ -225,14 +289,24 @@ impl<'a> Session<'a> {
             }).collect();
             json!({"id": note.id, "title": note.title, "needs_target": m.needs_target, "params": params, "rule_text": note.body})
         }).collect();
-        let mut shown: HashSet<String> = self.engine.mechanics().map(|(n, _)| n.id.clone()).collect();
-        let fixed = [&self.scenario.player].into_iter().chain(&self.scenario.opponents).chain([&self.scene_id]);
-        let notes = self.vault.search(&format!("{action} {}", self.title), 6).into_iter()
+        let mut shown: HashSet<String> =
+            self.engine.mechanics().map(|(n, _)| n.id.clone()).collect();
+        let fixed = [&self.scenario.player]
+            .into_iter()
+            .chain(&self.scenario.opponents)
+            .chain([&self.scene_id]);
+        let notes = self
+            .vault
+            .search(&format!("{action} {}", self.title), 6)
+            .into_iter()
             .chain(fixed.filter_map(|id| self.vault.book.get(id)));
         let mut blocks = String::new();
         for n in notes {
             if shown.insert(n.id.clone()) {
-                blocks += &format!("<note id=\"{}\" type=\"{}\">\n{}\n</note>\n", n.id, n.kind, n.body);
+                blocks += &format!(
+                    "<note id=\"{}\" type=\"{}\">\n{}\n</note>\n",
+                    n.id, n.kind, n.body
+                );
             }
         }
         let finding = match (&found.mandatory[..], &found.exemption) {
@@ -244,15 +318,22 @@ impl<'a> Session<'a> {
         let prompt = format!(
             "<engine_finding>\n{finding}\n</engine_finding>\n\n<mechanics>\n{}\n</mechanics>\n\n<vault_notes>\n{blocks}</vault_notes>\n\n<state>\n{}\n</state>\n\n\
              <recent_turns>\n{}\n</recent_turns>\n\nThe player character is '{}'.\n<player_action>\n{action}\n</player_action>",
-            catalogue.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"),
-            json!(self.engine.state), recent.join("\n"), self.scenario.player,
+            catalogue
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            json!(self.engine.state),
+            recent.join("\n"),
+            self.scenario.player,
         );
         (prompt, shown)
     }
 
     /// Turns raw model output into a usable decision, or says what is wrong with it.
     fn validate(&self, raw: Value, shown: &HashSet<String>) -> Result<Decision, String> {
-        let d: Decision = serde_json::from_value(raw).map_err(|e| format!("the ruling is malformed: {e}"))?;
+        let d: Decision =
+            serde_json::from_value(raw).map_err(|e| format!("the ruling is malformed: {e}"))?;
         if let Some(bad) = d.citations.iter().find(|c| !shown.contains(*c)) {
             return Err(format!("it cited '{bad}', which was not provided"));
         }
@@ -260,7 +341,9 @@ impl<'a> Session<'a> {
             Verdict::Resolve if !self.engine.mechanics().any(|(n, _)| n.id == d.mechanic) => {
                 Err(format!("'{}' is not a mechanic id", d.mechanic))
             }
-            Verdict::RuleGap if d.gap.trim().is_empty() => Err("a rule_gap must say what is missing".into()),
+            Verdict::RuleGap if d.gap.trim().is_empty() => {
+                Err("a rule_gap must say what is missing".into())
+            }
             _ => Ok(d),
         }
     }
@@ -272,26 +355,44 @@ impl<'a> Session<'a> {
         let mut note = String::new();
         let mut last = Ruling::Unusable;
         for _ in 0..2 {
-            let reply = self.provider.decide(ADJUDICATE, &(prompt.clone() + &note), &schema())?;
+            let reply = self
+                .provider
+                .decide(ADJUDICATE, &(prompt.clone() + &note), &schema())?;
             let raw = self.unwrap_reply(reply)?;
             let (origin, fault) = match self.validate(raw, &shown) {
                 Err(fault) => (Origin::AiError, fault),
                 Ok(d) => match self.engine.judge(found, &d) {
                     Err(why) => {
-                        self.record(Event::Enforcement { turn: self.turn, accepted: false, basis: why.clone() })?;
+                        self.record(Event::Enforcement {
+                            turn: self.turn,
+                            accepted: false,
+                            basis: why.clone(),
+                        })?;
                         (Origin::Enforcement, why)
                     }
                     Ok(basis) => {
-                        let done = (d.decision == Verdict::Resolve).then(|| self.engine.resolve(ActionRequest {
-                            mechanic: d.mechanic.clone(),
-                            actor: self.scenario.player.clone(),
-                            target: d.target.clone(),
-                            params: d.params.iter().map(|p| (p.name.clone(), p.value.clone())).collect(),
-                        }));
+                        let done = (d.decision == Verdict::Resolve).then(|| {
+                            self.engine.resolve(ActionRequest {
+                                mechanic: d.mechanic.clone(),
+                                actor: self.scenario.player.clone(),
+                                target: d.target.clone(),
+                                params: d
+                                    .params
+                                    .iter()
+                                    .map(|p| (p.name.clone(), p.value.clone()))
+                                    .collect(),
+                            })
+                        });
                         match done {
-                            Some(r) if r.disposition == Disposition::Invalid => (Origin::AiError, r.reason),
+                            Some(r) if r.disposition == Disposition::Invalid => {
+                                (Origin::AiError, r.reason)
+                            }
                             done => {
-                                self.record(Event::Enforcement { turn: self.turn, accepted: true, basis })?;
+                                self.record(Event::Enforcement {
+                                    turn: self.turn,
+                                    accepted: true,
+                                    basis,
+                                })?;
                                 return Ok(Ruling::Accepted(d, done.map(Box::new)));
                             }
                         }
@@ -300,27 +401,56 @@ impl<'a> Session<'a> {
             };
             self.finding(origin, &fault, action)?;
             note = format!("\n\nYour previous answer could not be used: {fault}. Answer again.");
-            last = if origin == Origin::Enforcement { Ruling::Refused(fault) } else { Ruling::Unusable };
+            last = if origin == Origin::Enforcement {
+                Ruling::Refused(fault)
+            } else {
+                Ruling::Unusable
+            };
         }
         Ok(last)
     }
 
     /// Ends the action before the AI is asked, when the engine already knows it cannot be resolved.
-    fn stopped_by_engine(&mut self, action: &str, found: &Applicability) -> Result<Option<String>, String> {
+    fn stopped_by_engine(
+        &mut self,
+        action: &str,
+        found: &Applicability,
+    ) -> Result<Option<String>, String> {
         let (origin, line, why) = if !found.faults.is_empty() {
-            let why = format!("applicability cannot be established: {}", found.faults.join("; "));
+            let why = format!(
+                "applicability cannot be established: {}",
+                found.faults.join("; ")
+            );
             (Origin::MappingOrSetup, format!("[NOT VERIFIED] {why}"), why)
-        } else if let Some((m, why)) = found.mandatory.iter().find_map(|m| Some((m, m.not_executable.as_ref()?))) {
-            let gap = format!("\"{}\" calls for {}, which cannot be executed: {why}", m.words, m.rule);
+        } else if let Some((m, why)) = found
+            .mandatory
+            .iter()
+            .find_map(|m| Some((m, m.not_executable.as_ref()?)))
+        {
+            let gap = format!(
+                "\"{}\" calls for {}, which cannot be executed: {why}",
+                m.words, m.rule
+            );
             (Origin::RulesByEngine, format!("[RULE GAP] {gap}"), gap)
         } else if found.mandatory.len() > 1 {
-            let list = found.mandatory.iter().map(|m| format!("{} (\"{}\")", m.rule, m.words)).collect::<Vec<_>>().join(" and ");
-            let why = format!("the action calls for more than one mechanic: {list}. Take them one at a time");
+            let list = found
+                .mandatory
+                .iter()
+                .map(|m| format!("{} (\"{}\")", m.rule, m.words))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            let why = format!(
+                "the action calls for more than one mechanic: {list}. Take them one at a time"
+            );
             (Origin::Enforcement, format!("[NOT VERIFIED] {why}"), why)
         } else {
             return Ok(None);
         };
-        self.record(Event::Enforcement { turn: self.turn, accepted: false, basis: why.clone() })?;
+        self.record(Event::Enforcement {
+            turn: self.turn,
+            accepted: false,
+            basis: why.clone(),
+        })?;
         self.finding(origin, &why, action)?;
         Ok(Some(line))
     }
@@ -329,23 +459,45 @@ impl<'a> Session<'a> {
     pub fn play(&mut self, action: &str) -> Result<Vec<String>, String> {
         self.turn += 1;
         let (mut lines, mut facts) = (vec![], vec![]);
-        self.record(Event::Action { turn: self.turn, actor: self.scenario.player.clone(), text: action.into() })?;
+        self.record(Event::Action {
+            turn: self.turn,
+            actor: self.scenario.player.clone(),
+            text: action.into(),
+        })?;
         let found = self.engine.identify(action);
-        self.record(Event::Applicability { turn: self.turn, found: found.clone() })?;
+        self.record(Event::Applicability {
+            turn: self.turn,
+            found: found.clone(),
+        })?;
         if let Some(line) = self.stopped_by_engine(action, &found)? {
             return Ok(vec![line]);
         }
         let ruling = self.adjudicate(action, &found)?;
-        let decision = if let Ruling::Accepted(d, _) = &ruling { Some(d.clone()) } else { None };
-        self.record(Event::Decision { turn: self.turn, decision })?;
+        let decision = if let Ruling::Accepted(d, _) = &ruling {
+            Some(d.clone())
+        } else {
+            None
+        };
+        self.record(Event::Decision {
+            turn: self.turn,
+            decision,
+        })?;
         // Opponents act only after a resolved action. Gaps and blocked actions cost no time.
         let mut acted = false;
         match ruling {
-            Ruling::Unusable => lines.push("[AI ERROR] The GM gave no usable ruling. Nothing happened; see the report.".into()),
-            Ruling::Refused(why) => lines.push(format!("[NOT VERIFIED] The engine refused the GM's ruling: {why}. Nothing happened.")),
+            Ruling::Unusable => lines.push(
+                "[AI ERROR] The GM gave no usable ruling. Nothing happened; see the report.".into(),
+            ),
+            Ruling::Refused(why) => lines.push(format!(
+                "[NOT VERIFIED] The engine refused the GM's ruling: {why}. Nothing happened."
+            )),
             Ruling::Accepted(_, Some(r)) => {
                 for rule in omitted(&found, &r) {
-                    self.finding(Origin::Enforcement, &format!("{rule} was mandatory but was never evaluated"), action)?;
+                    self.finding(
+                        Origin::Enforcement,
+                        &format!("{rule} was mandatory but was never evaluated"),
+                        action,
+                    )?;
                 }
                 acted = self.log(*r, action, &mut facts, &mut lines)?;
             }
@@ -357,7 +509,10 @@ impl<'a> Session<'a> {
         }
         if acted && !self.ended()? {
             for id in self.scenario.opponents.clone() {
-                let ready = self.scenario.opponent_when.eval(&ActorOnly(&self.engine.state, &id), None)
+                let ready = self
+                    .scenario
+                    .opponent_when
+                    .eval(&ActorOnly(&self.engine.state, &id), None)
                     .map_err(|e| format!("the scenario's opponent_when cannot be read: {e}"))?;
                 if !ready.truthy() {
                     continue;
@@ -376,14 +531,20 @@ impl<'a> Session<'a> {
         }
         if !facts.is_empty() {
             let facts = facts.join("\n");
-            self.recent.push(format!("Turn {}: {action}\n{facts}", self.turn));
+            self.recent
+                .push(format!("Turn {}: {action}\n{facts}", self.turn));
             let prompt = format!(
-                "<scene>\n{}\n</scene>\n<player_action>\n{action}\n</player_action>\n<results>\n{facts}\n</results>", self.scene);
+                "<scene>\n{}\n</scene>\n<player_action>\n{action}\n</player_action>\n<results>\n{facts}\n</results>",
+                self.scene
+            );
             match self.provider.narrate(NARRATE, &prompt) {
                 Ok(reply) => {
                     let text = self.unwrap_reply(reply)?;
                     if !text.is_empty() {
-                        self.record(Event::Narration { turn: self.turn, text: text.clone() })?;
+                        self.record(Event::Narration {
+                            turn: self.turn,
+                            text: text.clone(),
+                        })?;
                         lines.push(text);
                     }
                 }
@@ -393,17 +554,29 @@ impl<'a> Session<'a> {
         if self.ended()? {
             let text = self.ending.clone().unwrap_or_default();
             lines.push(format!("Scenario over: {text}"));
-            self.record(Event::Ending { turn: self.turn, text })?;
+            self.record(Event::Ending {
+                turn: self.turn,
+                text,
+            })?;
         }
         Ok(lines)
     }
 
     /// Records a result and returns whether the action was carried out.
-    fn log(&mut self, r: Resolution, action: &str, facts: &mut Vec<String>, lines: &mut Vec<String>) -> Result<bool, String> {
+    fn log(
+        &mut self,
+        r: Resolution,
+        action: &str,
+        facts: &mut Vec<String>,
+        lines: &mut Vec<String>,
+    ) -> Result<bool, String> {
         let text = describe(&self.engine, &r);
         lines.push(text.clone());
         facts.push(text);
-        self.record(Event::Resolution { turn: self.turn, resolution: Box::new(r.clone()) })?;
+        self.record(Event::Resolution {
+            turn: self.turn,
+            resolution: Box::new(r.clone()),
+        })?;
         for gap in &r.gaps {
             self.finding(Origin::RulesByEngine, gap, action)?;
             lines.push(format!("[RULE GAP] {gap}"));
@@ -417,7 +590,8 @@ impl<'a> Session<'a> {
     fn ended(&mut self) -> Result<bool, String> {
         if self.ending.is_none() {
             for (when, result) in &self.scenario.end_when {
-                let over = when.eval(&Sheets(&self.engine.state), None)
+                let over = when
+                    .eval(&Sheets(&self.engine.state), None)
                     .map_err(|e| format!("the scenario's end_when cannot be read: {e}"))?;
                 if over.truthy() {
                     self.ending = Some(result.clone());
